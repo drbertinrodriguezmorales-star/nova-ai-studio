@@ -2,6 +2,20 @@ export type StudioSection = 'video' | 'chat' | 'docs' | 'code' | 'models' | 'set
 
 export type LlmProviderMode = 'ollama' | 'openai-compatible';
 
+export type LogoCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+export interface BrandKit {
+  enabled: boolean;
+  brandName: string;
+  logoPath: string | null;
+  logoCorner: LogoCorner;
+  logoScale: number; // percentage of video width (e.g. 12 to 28)
+  logoOpacity: number; // 0.3 to 1.0
+  primaryColor: string;
+  accentColor: string;
+  defaultCta: string;
+}
+
 export interface AppSettings {
   provider: LlmProviderMode;
   ollamaUrl: string;
@@ -9,11 +23,14 @@ export interface AppSettings {
   openaiCompatibleApiKey: string;
   activeModel: string;
   coderModel: string;
+  visionModel: string;
   whisperModel: WhisperModelId;
   forceCpuVideo: boolean;
+  webSearchEnabledDefault: boolean;
   systemPrompt: string;
   temperature: number;
   maxContextDocs: number;
+  brandKit: BrandKit;
 }
 
 export type WhisperModelId =
@@ -58,7 +75,7 @@ export interface LocalModelInfo {
 export interface RecommendedModelSpec {
   id: string;
   name: string;
-  category: 'general' | 'marketing' | 'code' | 'reasoning';
+  category: 'general' | 'marketing' | 'code' | 'reasoning' | 'vision';
   tier: 'lite' | 'balanced' | 'pro';
   vramMinGB: number;
   sizeLabel: string;
@@ -84,6 +101,26 @@ export interface ModelPullProgress {
   error?: string;
 }
 
+export interface WebSearchResult {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface WebPageDigest {
+  url: string;
+  title: string;
+  text: string;
+}
+
+export interface ChatImageAttachment {
+  id: string;
+  name: string;
+  filePath: string;
+  mimeType: string;
+  base64: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -91,6 +128,8 @@ export interface ChatMessage {
   createdAt: number;
   model?: string;
   citations?: RagCitation[];
+  webSources?: WebSearchResult[];
+  images?: ChatImageAttachment[];
   attachedFiles?: string[];
 }
 
@@ -100,6 +139,7 @@ export interface ChatConversation {
   mode: 'general' | 'marketing' | 'code';
   messages: ChatMessage[];
   useRag: boolean;
+  useWeb: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -222,6 +262,25 @@ export interface DynamicZoomCue {
   reason: string;
 }
 
+export interface BrollCue {
+  id: string;
+  imagePath: string;
+  imageName: string;
+  start: number;
+  end: number;
+  layout: 'fullscreen' | 'pip-top';
+}
+
+export interface ViralClipSuggestion {
+  id: string;
+  title: string;
+  hookText: string;
+  start: number;
+  end: number;
+  score: number; // 1 to 100
+  reason: string;
+}
+
 export interface StyledCaption {
   id: string;
   start: number;
@@ -246,18 +305,26 @@ export interface MarketingEditPlan {
   colorGrade: ColorGradePreset;
   vignette: boolean;
   sharpen: boolean;
+  studioAudioEnhance: boolean;
+  applyBrandLogo: boolean;
+  brandLogoPath: string | null;
+  brandLogoCorner: LogoCorner;
+  brandLogoScale: number;
+  brandLogoOpacity: number;
+  generateThumbnail: boolean;
   progressBar: boolean;
   progressBarColor: string;
   subtitleStyle: SubtitleStylePreset;
   subtitleFontSize: number;
   subtitlePrimaryColor: string;
   subtitleHighlightColor: string;
-  subtitlePositionY: number; // percentage from top (e.g. 74)
+  subtitlePositionY: number;
   captions: StyledCaption[];
   dynamicZooms: DynamicZoomCue[];
+  brollCues: BrollCue[];
   bgMusicPath: string | null;
   bgMusicName: string | null;
-  bgMusicVolume: number; // 0.05 to 0.5
+  bgMusicVolume: number;
   autoDucking: boolean;
   socialCopy: {
     hookIdeas: string[];
@@ -275,13 +342,14 @@ export interface VideoAnalysisProgress {
 }
 
 export interface VideoRenderProgress {
-  stage: 'preparing' | 'rendering' | 'done' | 'cancelled' | 'error';
+  stage: 'preparing' | 'rendering' | 'thumbnail' | 'done' | 'cancelled' | 'error';
   percent: number;
   fps?: number;
   speed?: string;
   encoder?: string;
   outputPath?: string;
   srtPath?: string;
+  thumbnailPath?: string;
   error?: string;
 }
 

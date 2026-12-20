@@ -4,12 +4,18 @@ import {
   Copy,
   Download,
   Film,
+  Flame,
   FolderOpen,
+  Globe,
+  Image as ImageIcon,
+  ImagePlus,
   Loader2,
+  Mic,
   Music,
   Palette,
   Play,
   Plus,
+  RotateCcw,
   Scissors,
   Send,
   Sparkles,
@@ -24,9 +30,11 @@ import { MARKETING_GOALS, SUBTITLE_STYLE_DEFAULTS } from '@shared/constants';
 import type {
   AspectRatioPreset,
   ColorGradePreset,
+  LogoCorner,
   MarketingEditPlan,
   MarketingGoalPreset,
   SubtitleStylePreset,
+  ViralClipSuggestion,
 } from '@shared/types';
 import { useStudioStore } from '@/store/useStudioStore';
 
@@ -58,6 +66,20 @@ function cssFilterForGrade(grade: ColorGradePreset): string {
   }
 }
 
+function cornerPositionClass(corner: LogoCorner): string {
+  switch (corner) {
+    case 'top-left':
+      return 'left-3 top-4';
+    case 'bottom-left':
+      return 'bottom-12 left-3';
+    case 'bottom-right':
+      return 'bottom-12 right-3';
+    case 'top-right':
+    default:
+      return 'right-3 top-4';
+  }
+}
+
 const COLOR_GRADES: Array<{ id: ColorGradePreset; label: string; swatch: string }> = [
   { id: 'vibrant', label: 'Vibrante Viral', swatch: 'from-fuchsia-500 to-amber-400' },
   { id: 'cinematic', label: 'Cinematográfico', swatch: 'from-cyan-700 to-amber-700' },
@@ -72,7 +94,7 @@ const QUICK_HIGHLIGHT_COLORS = ['#FACC15', '#22D3EE', '#34D399', '#FB7185', '#A7
 const DIRECTOR_QUICK_CHIPS = [
   'Pon subtítulos amarillo neón más grandes',
   'Hazlo más dinámico con más zooms',
-  'Cambia a estética cinematográfica cálida',
+  'Activa audio de estudio y color cinematográfico',
   'Cambia a formato horizontal 16:9',
 ];
 
@@ -80,18 +102,22 @@ export const VideoMarketingStudio: React.FC = () => {
   const {
     hardware,
     docs,
+    settings,
     videoSourcePath,
     videoAnalysis,
     videoAnalysisProgress,
     videoPlan,
+    viralClips,
     videoDirectorMessages,
     videoRenderProgress,
     renderedVideoPath,
     renderedSrtPath,
+    renderedThumbnailPath,
     setVideoSourcePath,
     setVideoAnalysis,
     setVideoAnalysisProgress,
     setVideoPlan,
+    setViralClips,
     addVideoDirectorMessage,
     resetVideoDirectorMessages,
     setVideoRenderProgress,
@@ -102,16 +128,19 @@ export const VideoMarketingStudio: React.FC = () => {
   const [goal, setGoal] = useState<MarketingGoalPreset>('reels-viral');
   const [brief, setBrief] = useState('');
   const [useRagContext, setUseRagContext] = useState(true);
+  const [useWebContext, setUseWebContext] = useState(false);
   const [skipWhisper, setSkipWhisper] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
+  const [isExtractingClips, setIsExtractingClips] = useState(false);
   const [isRefining, setIsRefining] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
   const [directorInput, setDirectorInput] = useState('');
-  const [rightTab, setRightTab] = useState<'effects' | 'captions' | 'copy'>('effects');
+  const [rightTab, setRightTab] = useState<'effects' | 'brand' | 'captions' | 'copy'>('effects');
   const [previewMode, setPreviewMode] = useState<'draft' | 'rendered'>('draft');
   const [currentTime, setCurrentTime] = useState(0);
   const [copiedCopy, setCopiedCopy] = useState(false);
+  const [activeClipId, setActiveClipId] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -129,8 +158,9 @@ export const VideoMarketingStudio: React.FC = () => {
     const picked = await window.novaAPI?.video.pickVideoFile();
     if (!picked) return;
     setVideoSourcePath(picked);
+    setActiveClipId(null);
     setPreviewMode('draft');
-    showToast('Video cargado. Pulsa "Analizar y Editar con IA" para comenzar.', 'info');
+    showToast('Video cargado. Pulsa "Analizar y Crear Edición IA" para comenzar.', 'info');
   };
 
   const handleDropVideo = (e: React.DragEvent) => {
@@ -138,6 +168,7 @@ export const VideoMarketingStudio: React.FC = () => {
     const file = e.dataTransfer.files?.[0] as (File & { path?: string }) | undefined;
     if (file?.path) {
       setVideoSourcePath(file.path);
+      setActiveClipId(null);
       setPreviewMode('draft');
       showToast(`Video cargado: ${file.name}`, 'info');
     }
@@ -146,7 +177,9 @@ export const VideoMarketingStudio: React.FC = () => {
   const handleAnalyzeAndGenerate = async () => {
     if (!videoSourcePath || !window.novaAPI) return;
     setIsAnalyzing(true);
-    setRenderedOutputs(null, null);
+    setRenderedOutputs(null, null, null);
+    setViralClips([]);
+    setActiveClipId(null);
     setPreviewMode('draft');
     resetVideoDirectorMessages();
 
@@ -165,6 +198,7 @@ export const VideoMarketingStudio: React.FC = () => {
         goal,
         userBrief: brief,
         useRagContext: useRagContext && docs.length > 0,
+        useWebContext,
       });
 
       setVideoPlan(planRes.plan);
@@ -184,6 +218,53 @@ export const VideoMarketingStudio: React.FC = () => {
       setIsAnalyzing(false);
       setIsGeneratingPlan(false);
     }
+  };
+
+  const handleExtractViralClips = async () => {
+    if (!videoAnalysis || !window.novaAPI || isExtractingClips) return;
+    setIsExtractingClips(true);
+    try {
+      const res = await window.novaAPI.video.extractViralClips({
+        analysis: videoAnalysis,
+        goal,
+      });
+      setViralClips(res.clips);
+      showToast(
+        `${res.clips.length} momento(s) viral(es) detectado(s). Elige cualquiera para crear un Reel/Short.`,
+        'success'
+      );
+    } finally {
+      setIsExtractingClips(false);
+    }
+  };
+
+  const handleApplyViralClip = (clip: ViralClipSuggestion) => {
+    if (!videoPlan) return;
+    setActiveClipId(clip.id);
+    const clipDur = Math.max(1, Math.round((clip.end - clip.start) * 10) / 10);
+    setVideoPlan({
+      ...videoPlan,
+      title: clip.title,
+      hookText: clip.hookText,
+      removeSilences: true,
+      keepSegments: [{ start: clip.start, end: clip.end, label: clip.title }],
+      targetDurationSec: clipDur,
+    });
+    if (videoRef.current) {
+      videoRef.current.currentTime = clip.start;
+    }
+    showToast(`Clip viral aplicado: ${formatSec(clip.start)} → ${formatSec(clip.end)}`, 'success');
+  };
+
+  const handleRestoreFullVideo = () => {
+    if (!videoPlan || !videoAnalysis) return;
+    setActiveClipId(null);
+    setVideoPlan({
+      ...videoPlan,
+      keepSegments: [{ start: 0, end: videoAnalysis.metadata.duration, label: 'Completo' }],
+      targetDurationSec: Math.round(videoAnalysis.metadata.duration * 10) / 10,
+    });
+    showToast('Se restauró la duración completa del video.', 'info');
   };
 
   const handleRefinePlan = async (instructionText?: string) => {
@@ -234,9 +315,12 @@ export const VideoMarketingStudio: React.FC = () => {
       });
 
       if (res.ok && res.outputPath) {
-        setRenderedOutputs(res.outputPath, res.srtPath ?? null);
+        setRenderedOutputs(res.outputPath, res.srtPath ?? null, res.thumbnailPath ?? null);
         setPreviewMode('rendered');
-        showToast(`¡Video renderizado con ${res.encoder || 'FFmpeg'}!`, 'success');
+        showToast(
+          `¡Video${res.thumbnailPath ? ' + portada PNG' : ''} renderizado con ${res.encoder || 'FFmpeg'}!`,
+          'success'
+        );
       } else {
         showToast(res.error || 'Error al renderizar el video.', 'error');
       }
@@ -258,13 +342,47 @@ export const VideoMarketingStudio: React.FC = () => {
     showToast(`Música añadida: ${name}`, 'success');
   };
 
-  // Compute live preview overlays synced to currentTime
+  const handlePickLogoForPlan = async () => {
+    const picked = await window.novaAPI?.video.pickImageFile('Seleccionar Logo PNG para este video');
+    if (!picked || !videoPlan) return;
+    updatePlan({ applyBrandLogo: true, brandLogoPath: picked });
+    showToast('Logo aplicado al video.', 'success');
+  };
+
+  const handleAddBrollImage = async () => {
+    const picked = await window.novaAPI?.video.pickImageFile('Seleccionar imagen de apoyo (B-Roll)');
+    if (!picked || !videoPlan) return;
+    const name = picked.split(/[\\/]/).pop() || 'Imagen B-Roll';
+    const start = Math.round(currentTime * 10) / 10;
+    const end = Math.min(totalDuration, Math.round((start + 3.0) * 10) / 10);
+    updatePlan({
+      brollCues: [
+        ...(videoPlan.brollCues ?? []),
+        {
+          id: `broll-${Date.now()}`,
+          imagePath: picked,
+          imageName: name,
+          start,
+          end: Math.max(start + 1.0, end),
+          layout: 'pip-top',
+        },
+      ],
+    });
+    showToast(`B-Roll añadido (${formatSec(start)} → ${formatSec(Math.max(start + 1.0, end))})`, 'success');
+  };
+
   const activeCaption = useMemo(() => {
     if (!videoPlan) return null;
-    return (
-      videoPlan.captions.find((c) => currentTime >= c.start && currentTime <= c.end) ?? null
-    );
+    return videoPlan.captions.find((c) => currentTime >= c.start && currentTime <= c.end) ?? null;
   }, [videoPlan, currentTime]);
+
+  const activeBroll = useMemo(() => {
+    if (!videoPlan || previewMode === 'rendered') return null;
+    return (
+      (videoPlan.brollCues ?? []).find((b) => currentTime >= b.start && currentTime <= b.end) ??
+      null
+    );
+  }, [videoPlan, currentTime, previewMode]);
 
   const activeZoomScale = useMemo(() => {
     if (!videoPlan || previewMode === 'rendered') return 1;
@@ -305,8 +423,8 @@ export const VideoMarketingStudio: React.FC = () => {
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-nova-bg">
-      {/* LEFT COLUMN: Import, Marketing Goal, AI Director Chat */}
-      <section className="flex w-[340px] shrink-0 flex-col border-r border-nova-border bg-nova-panel/60">
+      {/* LEFT COLUMN: Import, Goal, Viral Clips Extractor, AI Director Chat */}
+      <section className="flex w-[345px] shrink-0 flex-col border-r border-nova-border bg-nova-panel/60">
         <div className="border-b border-nova-border px-4 py-3">
           <div className="flex items-center justify-between">
             <h1 className="flex items-center gap-2 text-sm font-bold text-white">
@@ -314,11 +432,11 @@ export const VideoMarketingStudio: React.FC = () => {
               Director de Video Marketing IA
             </h1>
             <span className="rounded-full bg-nova-accent/15 px-2 py-0.5 text-[10px] font-semibold text-nova-accentHover">
-              Offline
+              v1.1
             </span>
           </div>
           <p className="mt-1 text-[11.5px] text-nova-muted">
-            Sube tu video y la IA agrega subtítulos virales, cortes de silencio, ganchos, zooms y color.
+            Subtítulos virales, audio de estudio, logo de marca, B-Roll, clips virales y portada PNG.
           </p>
         </div>
 
@@ -414,13 +532,13 @@ export const VideoMarketingStudio: React.FC = () => {
           {/* Creative Brief & Options */}
           <div className="space-y-2">
             <label className="text-[11px] font-semibold uppercase tracking-wider text-nova-muted">
-              Instrucción para la IA (opcional)
+              Instrucción o URL de tu web (opcional)
             </label>
             <textarea
               rows={2}
               value={brief}
               onChange={(e) => setBrief(e.target.value)}
-              placeholder="Ej: Anuncio para promocionar mi servicio, tono dinámico, resalta el descuento y cierra invitando a escribir por WhatsApp..."
+              placeholder="Ej: Anuncio de mi servicio (o pega https://tuweb.com si activas Modo Web)..."
               className="w-full resize-none rounded-xl border border-nova-border bg-nova-bg px-3 py-2 text-xs text-white placeholder:text-nova-muted/60 focus:border-nova-accent focus:outline-none"
             />
             <div className="flex flex-col gap-1.5 text-[11px] text-nova-muted">
@@ -432,6 +550,18 @@ export const VideoMarketingStudio: React.FC = () => {
                   className="rounded border-nova-border bg-nova-bg accent-nova-accent"
                 />
                 <span>Usar mis Documentos Offline ({docs.length} indexados)</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={useWebContext}
+                  onChange={(e) => setUseWebContext(e.target.checked)}
+                  className="rounded border-nova-border bg-nova-bg accent-emerald-500"
+                />
+                <span className="inline-flex items-center gap-1">
+                  <Globe className="h-3 w-3 text-emerald-400" />
+                  Leer URL / Buscar en Web (Online opcional)
+                </span>
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -481,6 +611,77 @@ export const VideoMarketingStudio: React.FC = () => {
             </div>
           )}
 
+          {/* Viral Clips Extractor Section */}
+          {videoAnalysis && videoPlan && (
+            <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  <Flame className="h-3.5 w-3.5" />
+                  Extractor de Clips Virales
+                </span>
+                {activeClipId && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreFullVideo}
+                    className="inline-flex items-center gap-1 text-[10px] text-nova-cyan hover:underline"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" /> Completo
+                  </button>
+                )}
+              </div>
+
+              {viralClips.length === 0 ? (
+                <button
+                  type="button"
+                  disabled={isExtractingClips}
+                  onClick={() => void handleExtractViralClips()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  {isExtractingClips ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Flame className="h-3.5 w-3.5" />
+                  )}
+                  <span>Sacar 3 mejores momentos (Reels/Shorts)</span>
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  {viralClips.map((clip) => {
+                    const selected = activeClipId === clip.id;
+                    return (
+                      <button
+                        key={clip.id}
+                        type="button"
+                        onClick={() => handleApplyViralClip(clip)}
+                        className={`w-full rounded-lg border p-2 text-left transition ${
+                          selected
+                            ? 'border-amber-400 bg-amber-500/20 text-white'
+                            : 'border-nova-border bg-nova-bg/80 text-nova-text hover:border-amber-400/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="truncate font-bold">{clip.title}</span>
+                          <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                            {clip.score}/100
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between text-[10px] text-nova-muted">
+                          <span className="font-mono text-nova-cyan">
+                            {formatSec(clip.start)} → {formatSec(clip.end)}
+                          </span>
+                          <span>{Math.round(clip.end - clip.start)}s</span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[10.5px] text-nova-muted">
+                          {clip.reason}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Conversational AI Director Refinement */}
           {videoPlan && (
             <div className="space-y-2 border-t border-nova-border pt-3">
@@ -491,7 +692,7 @@ export const VideoMarketingStudio: React.FC = () => {
                 <span className="text-[10px] text-nova-muted">{videoPlan.generatedBy}</span>
               </div>
 
-              <div className="max-h-44 space-y-2 overflow-y-auto rounded-xl border border-nova-border bg-nova-bg/80 p-2.5">
+              <div className="max-h-40 space-y-2 overflow-y-auto rounded-xl border border-nova-border bg-nova-bg/80 p-2.5">
                 {videoDirectorMessages.map((m) => (
                   <div
                     key={m.id}
@@ -552,10 +753,9 @@ export const VideoMarketingStudio: React.FC = () => {
 
       {/* CENTER COLUMN: Live Marketing Preview Player + Render Bar */}
       <section className="flex min-w-0 flex-1 flex-col">
-        {/* Top Preview Toolbar */}
         <div className="flex items-center justify-between border-b border-nova-border bg-nova-panel/40 px-4 py-2.5">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-white">
+            <span className="max-w-[240px] truncate text-xs font-semibold text-white">
               {videoPlan ? videoPlan.title : 'Vista Previa de Marketing'}
             </span>
             {videoPlan && (
@@ -563,9 +763,14 @@ export const VideoMarketingStudio: React.FC = () => {
                 {videoPlan.aspectRatio}
               </span>
             )}
+            {videoPlan?.studioAudioEnhance && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
+                <Mic className="h-2.5 w-2.5" /> Audio Estudio
+              </span>
+            )}
             {savedSeconds > 0 && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300">
-                <Scissors className="h-3 w-3" />-{savedSeconds}s silencios
+                <Scissors className="h-3 w-3" />-{savedSeconds}s
               </span>
             )}
           </div>
@@ -593,7 +798,7 @@ export const VideoMarketingStudio: React.FC = () => {
                       : 'text-nova-muted hover:text-white'
                   }`}
                 >
-                  MP4 Renderizado
+                  MP4 Final
                 </button>
               </div>
             )}
@@ -613,14 +818,14 @@ export const VideoMarketingStudio: React.FC = () => {
                 {isRendering
                   ? `Renderizando ${videoRenderProgress?.percent ?? 0}%`
                   : hardware?.nvencAvailable
-                    ? 'Renderizar MP4 (NVIDIA NVENC)'
+                    ? 'Renderizar MP4 (NVENC)'
                     : 'Renderizar MP4'}
               </span>
             </button>
           </div>
         </div>
 
-        {/* Center Stage: Framed Video + Live Overlays */}
+        {/* Center Stage: Framed Video + Live Overlays (B-Roll, Brand Logo, Hook, Subtitles, CTA) */}
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden p-5">
           {mediaSrc ? (
             <div
@@ -642,7 +847,43 @@ export const VideoMarketingStudio: React.FC = () => {
                 }}
               />
 
-              {/* Live Retention Progress Bar Overlay */}
+              {/* Live B-Roll Product Image Overlay Preview */}
+              {activeBroll && (
+                <div
+                  className={
+                    activeBroll.layout === 'fullscreen'
+                      ? 'pointer-events-none absolute inset-0 overflow-hidden bg-black'
+                      : 'pointer-events-none absolute left-1/2 top-[19%] w-[58%] -translate-x-1/2 overflow-hidden rounded-xl border-2 border-white/30 bg-black/80 shadow-2xl'
+                  }
+                >
+                  <img
+                    src={toNovaMediaUrl(activeBroll.imagePath)}
+                    alt={activeBroll.imageName}
+                    className={
+                      activeBroll.layout === 'fullscreen'
+                        ? 'h-full w-full object-cover'
+                        : 'max-h-36 w-full object-contain'
+                    }
+                  />
+                </div>
+              )}
+
+              {/* Live Brand Logo Watermark Overlay Preview */}
+              {previewMode === 'draft' &&
+                videoPlan?.applyBrandLogo &&
+                videoPlan.brandLogoPath && (
+                  <img
+                    src={toNovaMediaUrl(videoPlan.brandLogoPath)}
+                    alt="Logo"
+                    className={`pointer-events-none absolute object-contain ${cornerPositionClass(videoPlan.brandLogoCorner)}`}
+                    style={{
+                      width: `${videoPlan.brandLogoScale}%`,
+                      opacity: videoPlan.brandLogoOpacity,
+                    }}
+                  />
+                )}
+
+              {/* Live Retention Progress Bar */}
               {previewMode === 'draft' && videoPlan?.progressBar && (
                 <div className="pointer-events-none absolute left-0 right-0 top-0 h-1.5 bg-white/15">
                   <div
@@ -670,7 +911,7 @@ export const VideoMarketingStudio: React.FC = () => {
                 </div>
               )}
 
-              {/* Live Dynamic Highlighted Subtitles */}
+              {/* Live Highlighted Subtitles */}
               {previewMode === 'draft' && videoPlan && activeCaption && (
                 <div
                   className="pointer-events-none absolute left-4 right-4 flex justify-center"
@@ -678,9 +919,7 @@ export const VideoMarketingStudio: React.FC = () => {
                 >
                   <div
                     className={`max-w-[92%] rounded-lg px-3 py-1.5 text-center font-black leading-tight tracking-tight ${
-                      videoPlan.subtitleStyle === 'bold-box'
-                        ? 'bg-black/80'
-                        : ''
+                      videoPlan.subtitleStyle === 'bold-box' ? 'bg-black/80' : ''
                     }`}
                     style={{
                       fontSize: `${Math.max(14, Math.round(videoPlan.subtitleFontSize * 0.34))}px`,
@@ -724,7 +963,6 @@ export const VideoMarketingStudio: React.FC = () => {
                 </div>
               )}
 
-              {/* Active Zoom Badge */}
               {activeZoomScale > 1.01 && (
                 <div className="pointer-events-none absolute right-2.5 top-3 rounded-full bg-nova-accent/85 px-2 py-0.5 text-[10px] font-bold text-white">
                   Zoom {activeZoomScale.toFixed(2)}x
@@ -737,12 +975,12 @@ export const VideoMarketingStudio: React.FC = () => {
                 <Play className="h-7 w-7" />
               </div>
               <h2 className="text-base font-bold text-white">
-                Tu Director de Video Marketing Offline
+                Director de Video Marketing IA v1.1
               </h2>
               <p className="mt-2 text-xs leading-relaxed text-nova-muted">
-                Importa cualquier grabación cruda y deja que tu IA local detecte silencios,
-                transcriba en español, diseñe ganchos visuales, subtítulos estilo viral, zooms de
-                retención y renderice a máxima velocidad con tu GPU NVIDIA.
+                Importa tu grabación y obtén jump-cuts automáticos, audio limpio de estudio,
+                subtítulos virales, zooms dinámicos, tu logo de marca, imágenes B-Roll y portada PNG
+                acelerado por tu GPU NVIDIA.
               </p>
               <button
                 type="button"
@@ -756,7 +994,7 @@ export const VideoMarketingStudio: React.FC = () => {
           )}
         </div>
 
-        {/* Bottom Render Progress / Output Banner */}
+        {/* Bottom Render Progress / Output + Auto-Thumbnail Banner */}
         {(isRendering || renderedVideoPath || videoRenderProgress?.stage === 'error') && (
           <div className="border-t border-nova-border bg-nova-panel px-4 py-2.5">
             {isRendering && videoRenderProgress ? (
@@ -765,7 +1003,9 @@ export const VideoMarketingStudio: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-semibold text-white">
-                      Renderizando video marketing ({videoRenderProgress.encoder || 'FFmpeg'})...
+                      {videoRenderProgress.stage === 'thumbnail'
+                        ? 'Generando portada Thumbnail PNG automática...'
+                        : `Renderizando video marketing (${videoRenderProgress.encoder || 'FFmpeg'})...`}
                     </span>
                     <span className="font-mono text-emerald-300">
                       {videoRenderProgress.percent}%
@@ -790,14 +1030,28 @@ export const VideoMarketingStudio: React.FC = () => {
               </div>
             ) : renderedVideoPath ? (
               <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-emerald-300">
-                    ¡Video de marketing listo! ({videoRenderProgress?.encoder || 'MP4'})
-                  </p>
-                  <p className="truncate font-mono text-[10.5px] text-nova-muted">
-                    {renderedVideoPath}
-                    {renderedSrtPath ? ' (+ subtítulos .srt)' : ''}
-                  </p>
+                <div className="flex min-w-0 items-center gap-3">
+                  {renderedThumbnailPath && (
+                    <img
+                      src={`${toNovaMediaUrl(renderedThumbnailPath)}&t=${Date.now()}`}
+                      alt="Portada generada"
+                      className="h-11 w-11 shrink-0 cursor-pointer rounded-lg border border-emerald-500/40 object-cover"
+                      title="Portada PNG generada automáticamente — clic para abrir en carpeta"
+                      onClick={() =>
+                        void window.novaAPI?.app.openPathInExplorer(renderedThumbnailPath)
+                      }
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-emerald-300">
+                      ¡Video listo! ({videoRenderProgress?.encoder || 'MP4'})
+                      {renderedThumbnailPath ? ' + Portada PNG' : ''}
+                    </p>
+                    <p className="truncate font-mono text-[10.5px] text-nova-muted">
+                      {renderedVideoPath}
+                      {renderedSrtPath ? ' (+ .srt)' : ''}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -817,13 +1071,14 @@ export const VideoMarketingStudio: React.FC = () => {
         )}
       </section>
 
-      {/* RIGHT COLUMN: Precision Controls (Effects / Subtitles / Music & Social Copy) */}
-      <aside className="flex w-[320px] shrink-0 flex-col border-l border-nova-border bg-nova-panel/60">
-        <div className="grid grid-cols-3 border-b border-nova-border p-1.5">
+      {/* RIGHT COLUMN: 4-Tab Precision Inspector */}
+      <aside className="flex w-[330px] shrink-0 flex-col border-l border-nova-border bg-nova-panel/60">
+        <div className="grid grid-cols-4 gap-0.5 border-b border-nova-border p-1.5">
           {[
             { id: 'effects', label: 'Efectos', icon: Palette },
-            { id: 'captions', label: 'Subtítulos', icon: Type },
-            { id: 'copy', label: 'Audio/Copy', icon: Music },
+            { id: 'brand', label: 'Marca', icon: ImageIcon },
+            { id: 'captions', label: 'Textos', icon: Type },
+            { id: 'copy', label: 'Audio', icon: Music },
           ].map((t) => {
             const Icon = t.icon;
             const active = rightTab === t.id;
@@ -831,14 +1086,14 @@ export const VideoMarketingStudio: React.FC = () => {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setRightTab(t.id as 'effects' | 'captions' | 'copy')}
-                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                onClick={() => setRightTab(t.id as 'effects' | 'brand' | 'captions' | 'copy')}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[10.5px] font-semibold transition ${
                   active
                     ? 'bg-nova-elevated text-white shadow-sm'
                     : 'text-nova-muted hover:text-white'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3 w-3" />
                 <span>{t.label}</span>
               </button>
             );
@@ -848,7 +1103,7 @@ export const VideoMarketingStudio: React.FC = () => {
         {!videoPlan ? (
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center text-xs text-nova-muted">
             <Zap className="mb-2 h-6 w-6 text-nova-muted/50" />
-            Analiza un video en el panel izquierdo para editar efectos, ganchos, subtítulos y
+            Analiza un video en el panel izquierdo para editar efectos, logo, B-Roll, subtítulos y
             música.
           </div>
         ) : rightTab === 'effects' ? (
@@ -885,7 +1140,7 @@ export const VideoMarketingStudio: React.FC = () => {
                 <input
                   value={videoPlan.hookText}
                   onChange={(e) => updatePlan({ hookText: e.target.value })}
-                  placeholder="Banner superior primeros segundos (vacío para ocultar)"
+                  placeholder="Banner superior primeros segundos"
                   className="mt-1 w-full rounded-lg border border-nova-border bg-nova-bg px-2.5 py-1.5 text-xs text-white focus:border-nova-accent focus:outline-none"
                 />
               </div>
@@ -991,11 +1246,20 @@ export const VideoMarketingStudio: React.FC = () => {
               </div>
             </div>
 
-            {/* Retention Effects Toggles */}
+            {/* Pro Enhancement Toggles */}
             <div className="space-y-2 rounded-xl border border-nova-border bg-nova-bg/60 p-2.5">
               <span className="text-[10.5px] font-semibold uppercase tracking-wider text-nova-muted">
-                Efectos de Retención
+                Efectos y Calidad Pro
               </span>
+              <label className="flex cursor-pointer items-center justify-between">
+                <span>Audio de Estudio (ruido + volumen)</span>
+                <input
+                  type="checkbox"
+                  checked={videoPlan.studioAudioEnhance}
+                  onChange={(e) => updatePlan({ studioAudioEnhance: e.target.checked })}
+                  className="accent-nova-accent"
+                />
+              </label>
               <label className="flex cursor-pointer items-center justify-between">
                 <span>Quitar silencios (Jump-cuts)</span>
                 <input
@@ -1011,6 +1275,15 @@ export const VideoMarketingStudio: React.FC = () => {
                   type="checkbox"
                   checked={videoPlan.progressBar}
                   onChange={(e) => updatePlan({ progressBar: e.target.checked })}
+                  className="accent-nova-accent"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between">
+                <span>Exportar Portada PNG automática</span>
+                <input
+                  type="checkbox"
+                  checked={videoPlan.generateThumbnail}
+                  onChange={(e) => updatePlan({ generateThumbnail: e.target.checked })}
                   className="accent-nova-accent"
                 />
               </label>
@@ -1034,7 +1307,7 @@ export const VideoMarketingStudio: React.FC = () => {
               </label>
             </div>
 
-            {/* Dynamic Zooms Summary */}
+            {/* Dynamic Zooms */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[10.5px] font-semibold uppercase tracking-wider text-nova-muted">
@@ -1061,7 +1334,7 @@ export const VideoMarketingStudio: React.FC = () => {
                   <Plus className="h-3 w-3" /> Añadir aquí
                 </button>
               </div>
-              <div className="max-h-28 space-y-1 overflow-y-auto">
+              <div className="max-h-24 space-y-1 overflow-y-auto">
                 {videoPlan.dynamicZooms.map((z) => (
                   <div
                     key={z.id}
@@ -1084,6 +1357,234 @@ export const VideoMarketingStudio: React.FC = () => {
                   </div>
                 ))}
               </div>
+            </div>
+          </div>
+        ) : rightTab === 'brand' ? (
+          <div className="flex-1 space-y-4 overflow-y-auto p-3.5 text-xs">
+            {/* Brand Logo Controls */}
+            <div className="space-y-2.5 rounded-xl border border-nova-border bg-nova-bg/70 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-nova-accentHover">
+                  Logo de Marca (PNG)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={videoPlan.applyBrandLogo}
+                  onChange={(e) => updatePlan({ applyBrandLogo: e.target.checked })}
+                  className="accent-nova-accent"
+                />
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {videoPlan.brandLogoPath ? (
+                  <img
+                    src={toNovaMediaUrl(videoPlan.brandLogoPath)}
+                    alt="Logo"
+                    className="h-10 w-10 rounded-lg border border-nova-border bg-slate-900 object-contain p-1"
+                  />
+                ) : (
+                  <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-dashed border-nova-border text-nova-muted">
+                    <ImageIcon className="h-4 w-4" />
+                  </div>
+                )}
+                <div className="flex flex-1 flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handlePickLogoForPlan()}
+                    className="rounded-lg bg-nova-elevated px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-nova-hover"
+                  >
+                    Elegir PNG
+                  </button>
+                  {settings.brandKit.logoPath &&
+                    settings.brandKit.logoPath !== videoPlan.brandLogoPath && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePlan({
+                            applyBrandLogo: true,
+                            brandLogoPath: settings.brandKit.logoPath,
+                            brandLogoCorner: settings.brandKit.logoCorner,
+                            brandLogoScale: settings.brandKit.logoScale,
+                            brandLogoOpacity: settings.brandKit.logoOpacity,
+                          })
+                        }
+                        className="rounded-lg bg-nova-accent/20 px-2 py-1.5 text-[10.5px] font-semibold text-nova-accentHover"
+                      >
+                        Usar Kit Guardado
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10.5px] text-nova-muted">Esquina</label>
+                <select
+                  value={videoPlan.brandLogoCorner}
+                  onChange={(e) => updatePlan({ brandLogoCorner: e.target.value as LogoCorner })}
+                  className="mt-1 w-full rounded-lg border border-nova-border bg-nova-panel px-2 py-1.5 text-xs text-white focus:border-nova-accent focus:outline-none"
+                >
+                  <option value="top-right">Superior Derecha</option>
+                  <option value="top-left">Superior Izquierda</option>
+                  <option value="bottom-right">Inferior Derecha</option>
+                  <option value="bottom-left">Inferior Izquierda</option>
+                </select>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[10.5px] text-nova-muted">
+                  <span>Tamaño</span>
+                  <span className="font-mono text-white">{videoPlan.brandLogoScale}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={28}
+                  value={videoPlan.brandLogoScale}
+                  onChange={(e) => updatePlan({ brandLogoScale: Number(e.target.value) })}
+                  className="mt-1 w-full accent-nova-accent"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[10.5px] text-nova-muted">
+                  <span>Opacidad</span>
+                  <span className="font-mono text-white">
+                    {Math.round(videoPlan.brandLogoOpacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={30}
+                  max={100}
+                  value={Math.round(videoPlan.brandLogoOpacity * 100)}
+                  onChange={(e) => updatePlan({ brandLogoOpacity: Number(e.target.value) / 100 })}
+                  className="mt-1 w-full accent-nova-accent"
+                />
+              </div>
+            </div>
+
+            {/* B-Roll Product Images */}
+            <div className="space-y-2.5 rounded-xl border border-nova-border bg-nova-bg/70 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-nova-cyan">
+                  Imágenes B-Roll ({videoPlan.brollCues?.length ?? 0})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleAddBrollImage()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-nova-cyan/20 px-2 py-1 text-[10.5px] font-semibold text-nova-cyan hover:bg-nova-cyan/30"
+                >
+                  <ImagePlus className="h-3 w-3" /> Añadir en {formatSec(currentTime)}
+                </button>
+              </div>
+              <p className="text-[10.5px] text-nova-muted">
+                Inserta fotos de tu producto, capturas o resultados sobre el video manteniendo los
+                subtítulos visibles encima.
+              </p>
+
+              {(videoPlan.brollCues ?? []).length === 0 ? (
+                <p className="py-2 text-center text-[11px] text-nova-muted/70">
+                  Pausa el video en el segundo deseado y pulsa "Añadir".
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {(videoPlan.brollCues ?? []).map((b) => (
+                    <div
+                      key={b.id}
+                      className="space-y-2 rounded-lg border border-nova-border bg-nova-panel p-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <img
+                            src={toNovaMediaUrl(b.imagePath)}
+                            alt={b.imageName}
+                            className="h-8 w-8 shrink-0 rounded object-cover"
+                          />
+                          <span className="truncate text-[11px] font-semibold text-white">
+                            {b.imageName}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePlan({
+                              brollCues: videoPlan.brollCues.filter((x) => x.id !== b.id),
+                            })
+                          }
+                          className="text-nova-muted hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                        <label className="flex items-center gap-1 text-nova-muted">
+                          Inicio(s)
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={0}
+                            value={b.start}
+                            onChange={(e) =>
+                              updatePlan({
+                                brollCues: videoPlan.brollCues.map((x) =>
+                                  x.id === b.id ? { ...x, start: Number(e.target.value) } : x
+                                ),
+                              })
+                            }
+                            className="w-14 rounded border border-nova-border bg-nova-bg px-1 py-0.5 font-mono text-white"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1 text-nova-muted">
+                          Fin(s)
+                          <input
+                            type="number"
+                            step={0.5}
+                            min={0.5}
+                            value={b.end}
+                            onChange={(e) =>
+                              updatePlan({
+                                brollCues: videoPlan.brollCues.map((x) =>
+                                  x.id === b.id ? { ...x, end: Number(e.target.value) } : x
+                                ),
+                              })
+                            }
+                            className="w-14 rounded border border-nova-border bg-nova-bg px-1 py-0.5 font-mono text-white"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            { id: 'pip-top', label: 'Tarjeta Superior' },
+                            { id: 'fullscreen', label: 'Pantalla + Ken Burns' },
+                          ] as const
+                        ).map((mode) => (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() =>
+                              updatePlan({
+                                brollCues: videoPlan.brollCues.map((x) =>
+                                  x.id === b.id ? { ...x, layout: mode.id } : x
+                                ),
+                              })
+                            }
+                            className={`rounded py-1 text-[10px] font-semibold transition ${
+                              b.layout === mode.id
+                                ? 'bg-nova-accent/25 text-white ring-1 ring-nova-accent'
+                                : 'bg-nova-bg text-nova-muted hover:text-white'
+                            }`}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         ) : rightTab === 'captions' ? (

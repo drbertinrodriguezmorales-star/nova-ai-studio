@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
   ChatConversation,
+  ChatImageAttachment,
   ChatStreamEvent,
   CodeWorkspaceState,
   HardwareProfile,
@@ -15,6 +16,9 @@ import type {
   VideoAnalysisResult,
   VideoMetadata,
   VideoRenderProgress,
+  ViralClipSuggestion,
+  WebPageDigest,
+  WebSearchResult,
 } from '../shared/types';
 import type { LlmMessageInput } from './services/llmService';
 
@@ -36,6 +40,12 @@ const api = {
     save: (partial: Partial<AppSettings>): Promise<AppSettings> =>
       ipcRenderer.invoke('settings:save', partial),
   },
+  web: {
+    search: (query: string, maxResults = 5): Promise<WebSearchResult[]> =>
+      ipcRenderer.invoke('web:search', query, maxResults),
+    readUrl: (url: string): Promise<WebPageDigest | null> =>
+      ipcRenderer.invoke('web:read-url', url),
+  },
   llm: {
     getOllamaStatus: (): Promise<OllamaStatus> => ipcRenderer.invoke('llm:ollama-status'),
     startOllama: (): Promise<{ ok: boolean; message: string }> =>
@@ -51,6 +61,10 @@ const api = {
       ipcRenderer.on('llm:pull-progress', listener);
       return () => ipcRenderer.removeListener('llm:pull-progress', listener);
     },
+    pickChatImages: (): Promise<ChatImageAttachment[]> =>
+      ipcRenderer.invoke('chat:pick-images'),
+    readImageAsAttachment: (filePath: string): Promise<ChatImageAttachment | null> =>
+      ipcRenderer.invoke('chat:read-image', filePath),
     streamChat: (payload: {
       requestId: string;
       messages: LlmMessageInput[];
@@ -58,11 +72,14 @@ const api = {
       temperature?: number;
       useRag?: boolean;
       ragQuery?: string;
+      useWeb?: boolean;
+      webQuery?: string;
     }): Promise<{
       ok: boolean;
       fullText: string;
       modelUsed: string;
       citations: RagCitation[];
+      webSources: WebSearchResult[];
       error?: string;
     }> => ipcRenderer.invoke('llm:stream-chat', payload),
     abortStream: (requestId: string): Promise<void> =>
@@ -108,6 +125,8 @@ const api = {
   video: {
     pickVideoFile: (): Promise<string | null> => ipcRenderer.invoke('video:pick-file'),
     pickMusicFile: (): Promise<string | null> => ipcRenderer.invoke('video:pick-music'),
+    pickImageFile: (title?: string): Promise<string | null> =>
+      ipcRenderer.invoke('video:pick-image', title),
     pickExportPath: (defaultName: string): Promise<string | null> =>
       ipcRenderer.invoke('video:pick-export-path', defaultName),
     analyze: (
@@ -125,8 +144,14 @@ const api = {
       goal: MarketingGoalPreset;
       userBrief: string;
       useRagContext: boolean;
+      useWebContext?: boolean;
     }): Promise<{ plan: MarketingEditPlan; usedLlm: boolean; warning?: string }> =>
       ipcRenderer.invoke('video:generate-plan', payload),
+    extractViralClips: (payload: {
+      analysis: VideoAnalysisResult;
+      goal: MarketingGoalPreset;
+    }): Promise<{ clips: ViralClipSuggestion[]; usedLlm: boolean }> =>
+      ipcRenderer.invoke('video:extract-viral-clips', payload),
     refinePlan: (payload: {
       currentPlan: MarketingEditPlan;
       instruction: string;
@@ -141,6 +166,7 @@ const api = {
       ok: boolean;
       outputPath?: string;
       srtPath?: string;
+      thumbnailPath?: string;
       encoder?: string;
       error?: string;
     }> => ipcRenderer.invoke('video:render', payload),

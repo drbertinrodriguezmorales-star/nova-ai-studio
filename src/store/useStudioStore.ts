@@ -15,6 +15,7 @@ import type {
   VideoAnalysisResult,
   VideoDirectorMessage,
   VideoRenderProgress,
+  ViralClipSuggestion,
 } from '@shared/types';
 
 export interface ToastNotice {
@@ -49,10 +50,12 @@ interface StudioState {
   videoAnalysis: VideoAnalysisResult | null;
   videoAnalysisProgress: VideoAnalysisProgress | null;
   videoPlan: MarketingEditPlan | null;
+  viralClips: ViralClipSuggestion[];
   videoDirectorMessages: VideoDirectorMessage[];
   videoRenderProgress: VideoRenderProgress | null;
   renderedVideoPath: string | null;
   renderedSrtPath: string | null;
+  renderedThumbnailPath: string | null;
 
   // Toast
   toast: ToastNotice | null;
@@ -72,6 +75,7 @@ interface StudioState {
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
   setConversationUseRag: (id: string, useRag: boolean) => void;
+  setConversationUseWeb: (id: string, useWeb: boolean) => void;
   appendMessage: (convId: string, msg: ChatMessage) => void;
   updateMessageContent: (convId: string, msgId: string, content: string, extra?: Partial<ChatMessage>) => void;
 
@@ -87,10 +91,11 @@ interface StudioState {
   setVideoAnalysis: (analysis: VideoAnalysisResult | null) => void;
   setVideoAnalysisProgress: (p: VideoAnalysisProgress | null) => void;
   setVideoPlan: (plan: MarketingEditPlan | null) => void;
+  setViralClips: (clips: ViralClipSuggestion[]) => void;
   addVideoDirectorMessage: (msg: VideoDirectorMessage) => void;
   resetVideoDirectorMessages: () => void;
   setVideoRenderProgress: (p: VideoRenderProgress | null) => void;
-  setRenderedOutputs: (videoPath: string | null, srtPath: string | null) => void;
+  setRenderedOutputs: (videoPath: string | null, srtPath: string | null, thumbnailPath?: string | null) => void;
 }
 
 function makeId(): string {
@@ -119,10 +124,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   videoAnalysis: null,
   videoAnalysisProgress: null,
   videoPlan: null,
+  viralClips: [],
   videoDirectorMessages: [],
   videoRenderProgress: null,
   renderedVideoPath: null,
   renderedSrtPath: null,
+  renderedThumbnailPath: null,
 
   toast: null,
   showToast: (text, tone = 'info') => {
@@ -148,7 +155,6 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       window.novaAPI.code.getState(),
     ]);
 
-    // Auto-select first installed Ollama model if saved activeModel isn't installed yet
     let effectiveSettings = settings;
     if (
       settings.provider === 'ollama' &&
@@ -161,7 +167,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
     }
 
-    let convs = conversations;
+    let convs = conversations.map((c) => ({
+      ...c,
+      useWeb: typeof c.useWeb === 'boolean' ? c.useWeb : effectiveSettings.webSearchEnabledDefault,
+    }));
     let activeId = convs[0]?.id ?? null;
     if (convs.length === 0) {
       const initial: ChatConversation = {
@@ -170,6 +179,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         mode: 'marketing',
         messages: [],
         useRag: true,
+        useWeb: effectiveSettings.webSearchEnabledDefault,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
@@ -218,6 +228,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       mode,
       messages: [],
       useRag: true,
+      useWeb: get().settings.webSearchEnabledDefault,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -239,6 +250,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setConversationUseRag: (id, useRag) => {
     const updated = get().conversations.map((c) => (c.id === id ? { ...c, useRag } : c));
+    set({ conversations: updated });
+    void window.novaAPI?.conversations.save(updated);
+  },
+
+  setConversationUseWeb: (id, useWeb) => {
+    const updated = get().conversations.map((c) => (c.id === id ? { ...c, useWeb } : c));
     set({ conversations: updated });
     void window.novaAPI?.conversations.save(updated);
   },
@@ -289,18 +306,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       videoSourcePath,
       videoAnalysis: null,
       videoPlan: null,
+      viralClips: [],
       videoDirectorMessages: [],
       renderedVideoPath: null,
       renderedSrtPath: null,
+      renderedThumbnailPath: null,
       videoRenderProgress: null,
     }),
   setVideoAnalysis: (videoAnalysis) => set({ videoAnalysis }),
   setVideoAnalysisProgress: (videoAnalysisProgress) => set({ videoAnalysisProgress }),
   setVideoPlan: (videoPlan) => set({ videoPlan }),
+  setViralClips: (viralClips) => set({ viralClips }),
   addVideoDirectorMessage: (msg) =>
     set({ videoDirectorMessages: [...get().videoDirectorMessages, msg] }),
   resetVideoDirectorMessages: () => set({ videoDirectorMessages: [] }),
   setVideoRenderProgress: (videoRenderProgress) => set({ videoRenderProgress }),
-  setRenderedOutputs: (renderedVideoPath, renderedSrtPath) =>
-    set({ renderedVideoPath, renderedSrtPath }),
+  setRenderedOutputs: (renderedVideoPath, renderedSrtPath, renderedThumbnailPath = null) =>
+    set({ renderedVideoPath, renderedSrtPath, renderedThumbnailPath }),
 }));

@@ -270,6 +270,7 @@ export const ModelsStudio: React.FC = () => {
               {ollama.models.map((m) => {
                 const isActive = settings.activeModel === m.name;
                 const isCoder = settings.coderModel === m.name;
+                const isVision = settings.visionModel === m.name;
                 return (
                   <div
                     key={m.name}
@@ -298,7 +299,7 @@ export const ModelsStudio: React.FC = () => {
                               : 'bg-nova-elevated text-nova-muted hover:text-white'
                           }`}
                         >
-                          {isActive ? '✓ Principal (Chat/Video)' : 'Usar para Chat/Video'}
+                          {isActive ? '✓ Principal' : 'Chat/Video'}
                         </button>
                         <button
                           type="button"
@@ -309,7 +310,18 @@ export const ModelsStudio: React.FC = () => {
                               : 'bg-nova-elevated text-nova-muted hover:text-white'
                           }`}
                         >
-                          {isCoder ? '✓ Código' : 'Usar para Código'}
+                          {isCoder ? '✓ Código' : 'Código'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void updateSettings({ visionModel: m.name })}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                            isVision
+                              ? 'bg-fuchsia-500/20 text-fuchsia-300 ring-1 ring-fuchsia-500/40'
+                              : 'bg-nova-elevated text-nova-muted hover:text-white'
+                          }`}
+                        >
+                          {isVision ? '✓ Visión' : 'Visión'}
                         </button>
                       </div>
                     </div>

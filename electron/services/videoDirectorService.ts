@@ -6,9 +6,11 @@ import { promisify } from 'util';
 import { Worker } from 'worker_threads';
 import { MARKETING_GOALS, SUBTITLE_STYLE_DEFAULTS } from '../../shared/constants';
 import type {
+  BrollCue,
   ColorGradePreset,
   DynamicZoomCue,
   KeepSegment,
+  LogoCorner,
   MarketingEditPlan,
   MarketingGoalPreset,
   SilenceInterval,
@@ -18,6 +20,7 @@ import type {
   VideoAnalysisResult,
   VideoMetadata,
   VideoRenderProgress,
+  ViralClipSuggestion,
   WhisperModelId,
 } from '../../shared/types';
 import {
@@ -30,6 +33,7 @@ import { detectHardwareProfile } from './hardwareService';
 import { generateStructuredJson } from './llmService';
 import { formatRagContextBlock, queryKnowledgeBase } from './ragService';
 import { getModelsCacheDir, getTempWorkDir, loadSettings } from './storageService';
+import { gatherWebContextForPrompt } from './webService';
 
 const execFileAsync = promisify(execFile);
 
@@ -357,7 +361,6 @@ function pickPowerWords(text: string): string[] {
     .map((w) => w.replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ%$]/g, ''))
     .filter((w) => w.length >= 4 && !stop.has(w.toLowerCase()));
   if (words.length === 0) return [];
-  // Highlight 1-2 strongest / longest words per caption block
   const sorted = [...words].sort((a, b) => b.length - a.length);
   return sorted.slice(0, Math.min(2, Math.max(1, Math.floor(words.length / 3))));
 }
@@ -366,13 +369,13 @@ function generateDefaultZooms(duration: number, goal: MarketingGoalPreset): Dyna
   const interval = goal === 'reels-viral' || goal === 'sales-ad' ? 4.5 : 7.0;
   const intensity = goal === 'reels-viral' || goal === 'sales-ad' ? 1.13 : 1.09;
   const zooms: DynamicZoomCue[] = [];
-  let t = 2.2;
+  let t = 2.0;
   let idx = 0;
-  while (t + 1.8 < duration && zooms.length < 14) {
+  while (t + 1.6 < duration && zooms.length < 14) {
     zooms.push({
       id: `zoom-${++idx}`,
       start: Math.round(t * 100) / 100,
-      end: Math.round(Math.min(duration - 0.3, t + 2.0) * 100) / 100,
+      end: Math.round(Math.min(duration - 0.25, t + 2.0) * 100) / 100,
       intensity,
       reason: 'Acercamiento dinámico para retención visual',
     });
@@ -386,6 +389,8 @@ function buildDeterministicPlan(
   goal: MarketingGoalPreset,
   userBrief: string
 ): MarketingEditPlan {
+  const settings = loadSettings();
+  const brand = settings.brandKit;
   const goalDef = MARKETING_GOALS.find((g) => g.id === goal) ?? MARKETING_GOALS[0];
   const styleDef = SUBTITLE_STYLE_DEFAULTS[goalDef.defaultStyle];
   const keepSegments = buildKeepSegmentsFromSilences(analysis.metadata.duration, analysis.silences);
@@ -401,11 +406,17 @@ function buildDeterministicPlan(
 
   const firstWords = analysis.fullText.split(/\s+/).filter(Boolean).slice(0, 7).join(' ');
   const hookText =
-    userBrief.trim().length > 0 && userBrief.trim().length <= 54
+    userBrief.trim().length > 0 && userBrief.trim().length <= 54 && !/^https?:\/\//i.test(userBrief.trim())
       ? userBrief.trim()
       : firstWords
         ? `${firstWords}...`
         : 'DESCUBRE CÓMO TRANSFORMAR TUS RESULTADOS';
+
+  const highlightColor = brand.enabled && brand.accentColor ? brand.accentColor : styleDef.highlightColor;
+  const ctaText =
+    brand.enabled && brand.defaultCta.trim()
+      ? brand.defaultCta.trim()
+      : 'ESCRÍBENOS AHORA Y AGENDA HOY';
 
   return {
     id: crypto.randomUUID(),
@@ -413,27 +424,35 @@ function buildDeterministicPlan(
     goal,
     marketingAngle:
       userBrief.trim() ||
-      'Ritmo ágil con gancho visual inicial, eliminación de silencios y subtítulos de alto impacto.',
+      'Ritmo ágil con gancho visual inicial, audio de estudio, eliminación de silencios y subtítulos de alto impacto.',
     aspectRatio: goalDef.defaultAspect,
     targetDurationSec: Math.round(totalKept * 10) / 10,
     removeSilences: analysis.silences.some((s) => s.duration >= 0.55),
     keepSegments,
     hookText,
     hookDurationSec: 3.5,
-    ctaText: 'ESCRÍBENOS AHORA Y AGENDA HOY',
+    ctaText,
     ctaDurationSec: 4.0,
     colorGrade: goalDef.defaultGrade,
     vignette: goal === 'testimonial' || goal === 'youtube-dynamic',
     sharpen: true,
+    studioAudioEnhance: true,
+    applyBrandLogo: Boolean(brand.enabled && brand.logoPath && fs.existsSync(brand.logoPath)),
+    brandLogoPath: brand.logoPath,
+    brandLogoCorner: brand.logoCorner,
+    brandLogoScale: brand.logoScale,
+    brandLogoOpacity: brand.logoOpacity,
+    generateThumbnail: true,
     progressBar: goal !== 'youtube-dynamic',
-    progressBarColor: styleDef.highlightColor,
+    progressBarColor: highlightColor,
     subtitleStyle: goalDef.defaultStyle,
     subtitleFontSize: styleDef.fontSize,
     subtitlePrimaryColor: styleDef.primaryColor,
-    subtitleHighlightColor: styleDef.highlightColor,
+    subtitleHighlightColor: highlightColor,
     subtitlePositionY: styleDef.positionY,
     captions,
     dynamicZooms: generateDefaultZooms(totalKept, goal),
+    brollCues: [],
     bgMusicPath: null,
     bgMusicName: null,
     bgMusicVolume: 0.16,
@@ -451,7 +470,7 @@ function buildDeterministicPlan(
       hashtags: ['#marketingdigital', '#reelsviral', '#negocios', '#estrategia', '#crecimientodigital'],
     },
     aiRationale:
-      'Plan base de alto impacto generado automáticamente con detección de silencios, zooms de retención y resaltado de palabras clave. Puedes afinarlo con el chat de la IA local en cualquier momento.',
+      'Plan base de alto impacto generado automáticamente con audio de estudio, detección de silencios, zooms de retención y resaltado de palabras clave. Puedes afinarlo con el chat de la IA local en cualquier momento.',
     generatedBy: 'Motor Heurístico Offline',
   };
 }
@@ -461,14 +480,26 @@ export async function generateAiMarketingEditPlan(params: {
   goal: MarketingGoalPreset;
   userBrief: string;
   useRagContext: boolean;
+  useWebContext?: boolean;
 }): Promise<{ plan: MarketingEditPlan; usedLlm: boolean; warning?: string }> {
   const basePlan = buildDeterministicPlan(params.analysis, params.goal, params.userBrief);
+  const settings = loadSettings();
   const goalDef = MARKETING_GOALS.find((g) => g.id === params.goal) ?? MARKETING_GOALS[0];
 
   const ragHits = params.useRagContext
     ? queryKnowledgeBase(`${params.userBrief} ${params.analysis.fullText.slice(0, 400)}`, 4)
     : [];
   const ragBlock = formatRagContextBlock(ragHits);
+
+  let webBlock = '';
+  if (params.useWebContext && params.userBrief.trim()) {
+    const webRes = await gatherWebContextForPrompt(params.userBrief);
+    webBlock = webRes.contextBlock;
+  }
+
+  const brandBlock = settings.brandKit.enabled
+    ? `MARCA DEL USUARIO: ${settings.brandKit.brandName || 'Personalizada'} | CTA habitual: ${settings.brandKit.defaultCta}`
+    : '';
 
   const transcriptCompact = params.analysis.transcript
     .slice(0, 80)
@@ -503,9 +534,11 @@ Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta:
 
   const userPrompt = `OBJETIVO DE MARKETING: ${goalDef.label} (${goalDef.tagline})
 INSTRUCCIONES DEL USUARIO: ${params.userBrief || 'Hazlo muy llamativo, moderno, con subtítulos virales y enfoque profesional de marketing.'}
+${brandBlock}
 DURACIÓN ORIGINAL: ${params.analysis.metadata.duration.toFixed(1)} segundos
 SILENCIOS DETECTADOS: ${params.analysis.silences.length} pausas muertas
 ${ragBlock ? `\n${ragBlock}\n` : ''}
+${webBlock ? `\n${webBlock}\n` : ''}
 TRANSCRIPCIÓN CON TIEMPOS:
 ${transcriptCompact || '(Sin transcripción hablada — diseña un plan visual impactante con hook, ritmo dinámico y CTA basado en las instrucciones del usuario)'}`;
 
@@ -597,6 +630,11 @@ ${transcriptCompact || '(Sin transcripción hablada — diseña un plan visual i
   const colorGrade =
     d.colorGrade && validGrades.includes(d.colorGrade) ? d.colorGrade : basePlan.colorGrade;
 
+  const brandHighlight =
+    settings.brandKit.enabled && settings.brandKit.accentColor
+      ? settings.brandKit.accentColor
+      : styleDefaults.highlightColor;
+
   const merged: MarketingEditPlan = {
     ...basePlan,
     title: d.title?.trim() || basePlan.title,
@@ -607,9 +645,9 @@ ${transcriptCompact || '(Sin transcripción hablada — diseña un plan visual i
     subtitleStyle: chosenStyle,
     subtitleFontSize: styleDefaults.fontSize,
     subtitlePrimaryColor: styleDefaults.primaryColor,
-    subtitleHighlightColor: styleDefaults.highlightColor,
+    subtitleHighlightColor: brandHighlight,
     subtitlePositionY: styleDefaults.positionY,
-    progressBarColor: styleDefaults.highlightColor,
+    progressBarColor: brandHighlight,
     removeSilences: typeof d.removeSilences === 'boolean' ? d.removeSilences : basePlan.removeSilences,
     progressBar: typeof d.progressBar === 'boolean' ? d.progressBar : basePlan.progressBar,
     vignette: typeof d.vignette === 'boolean' ? d.vignette : basePlan.vignette,
@@ -633,6 +671,131 @@ ${transcriptCompact || '(Sin transcripción hablada — diseña un plan visual i
   return { plan: merged, usedLlm: true };
 }
 
+/**
+ * Extracts up to 3 high-impact viral clip windows (Reels / Shorts / TikTok) from a video analysis.
+ */
+export async function extractViralClips(params: {
+  analysis: VideoAnalysisResult;
+  goal: MarketingGoalPreset;
+}): Promise<{ clips: ViralClipSuggestion[]; usedLlm: boolean }> {
+  const { analysis, goal } = params;
+  const dur = Math.max(1, analysis.metadata.duration);
+
+  const buildHeuristicClips = (): ViralClipSuggestion[] => {
+    const windowSize = dur > 90 ? 45 : dur > 45 ? 25 : Math.max(4, Math.round(dur * 0.65));
+    if (dur <= 12) {
+      return [
+        {
+          id: 'viral-1',
+          title: 'Clip Principal Completo',
+          hookText: 'MIRA ESTO HASTA EL FINAL',
+          start: 0,
+          end: Math.round(dur * 10) / 10,
+          score: 92,
+          reason: 'Duración ideal lista para Reels/TikTok de alto impacto.',
+        },
+      ];
+    }
+
+    const candidates: ViralClipSuggestion[] = [];
+    const positions = [0, Math.max(0, dur * 0.35 - windowSize / 2), Math.max(0, dur - windowSize)];
+    const labels = ['Gancho de Apertura', 'Clímax de Valor Central', 'Cierre con Oferta y CTA'];
+
+    positions.forEach((rawStart, i) => {
+      const start = Math.max(0, Math.round(rawStart * 10) / 10);
+      const end = Math.min(dur, Math.round((start + windowSize) * 10) / 10);
+      if (end - start < 3) return;
+      const segText = analysis.transcript
+        .filter((t) => t.start >= start && t.end <= end)
+        .map((t) => t.text)
+        .join(' ');
+      const shortHook =
+        segText.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').toUpperCase() ||
+        labels[i].toUpperCase();
+      candidates.push({
+        id: `viral-${i + 1}`,
+        title: labels[i],
+        hookText: shortHook,
+        start,
+        end,
+        score: 94 - i * 4,
+        reason: `Ventana dinámica de ${Math.round(end - start)}s con alto potencial de retención.`,
+      });
+    });
+
+    return candidates;
+  };
+
+  if (analysis.transcript.length < 2) {
+    return { clips: buildHeuristicClips(), usedLlm: false };
+  }
+
+  const transcriptLines = analysis.transcript
+    .slice(0, 140)
+    .map((s) => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}`)
+    .join('\n');
+
+  const llmRes = await generateStructuredJson<{
+    clips?: Array<{
+      title?: string;
+      hookText?: string;
+      start?: number;
+      end?: number;
+      score?: number;
+      reason?: string;
+    }>;
+  }>({
+    messages: [
+      {
+        role: 'system',
+        content: `Eres un experto en retención viral para Reels, TikTok y YouTube Shorts.
+Analiza la transcripción y extrae exactamente 3 fragmentos (clips virales) de máximo 60 segundos cada uno (o proporcionales a la duración del video) que tengan el mayor impacto de marketing.
+Responde ÚNICAMENTE JSON válido:
+{
+  "clips": [
+    {
+      "title": "Nombre atractivo del clip",
+      "hookText": "GANCHO EN MAYÚSCULAS DE MÁX 7 PALABRAS",
+      "start": 0.0,
+      "end": 32.0,
+      "score": 95,
+      "reason": "Por qué este momento retiene y convierte"
+    }
+  ]
+}`,
+      },
+      {
+        role: 'user',
+        content: `OBJETIVO: ${goal}\nDURACIÓN TOTAL: ${dur.toFixed(1)}s\nTRANSCRIPCIÓN:\n${transcriptLines}`,
+      },
+    ],
+    temperature: 0.4,
+  });
+
+  if (!llmRes.ok || !Array.isArray(llmRes.data?.clips) || llmRes.data.clips.length === 0) {
+    return { clips: buildHeuristicClips(), usedLlm: false };
+  }
+
+  const validClips: ViralClipSuggestion[] = llmRes.data.clips
+    .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && Number(c.end) > Number(c.start) + 2)
+    .slice(0, 3)
+    .map((c, idx) => ({
+      id: `ai-viral-${idx + 1}`,
+      title: String(c.title || `Clip Viral #${idx + 1}`),
+      hookText: String(c.hookText || 'NO TE PIERDAS ESTO').toUpperCase(),
+      start: Math.max(0, Math.round(Number(c.start) * 10) / 10),
+      end: Math.min(dur, Math.round(Number(c.end) * 10) / 10),
+      score: Math.max(60, Math.min(99, Math.round(Number(c.score) || 90))),
+      reason: String(c.reason || 'Momento de alto impacto detectado por IA local.'),
+    }));
+
+  if (validClips.length === 0) {
+    return { clips: buildHeuristicClips(), usedLlm: false };
+  }
+
+  return { clips: validClips, usedLlm: true };
+}
+
 export async function refineMarketingEditPlan(params: {
   currentPlan: MarketingEditPlan;
   instruction: string;
@@ -652,6 +815,8 @@ Devuelve ÚNICAMENTE un JSON válido con los campos a actualizar y una respuesta
     "subtitleHighlightColor": "#FACC15",
     "subtitleFontSize": 64,
     "removeSilences": true,
+    "studioAudioEnhance": true,
+    "applyBrandLogo": true,
     "progressBar": true,
     "vignette": false,
     "sharpen": true,
@@ -672,6 +837,8 @@ ${JSON.stringify(
     subtitleHighlightColor: currentPlan.subtitleHighlightColor,
     subtitleFontSize: currentPlan.subtitleFontSize,
     removeSilences: currentPlan.removeSilences,
+    studioAudioEnhance: currentPlan.studioAudioEnhance,
+    applyBrandLogo: currentPlan.applyBrandLogo,
     progressBar: currentPlan.progressBar,
     vignette: currentPlan.vignette,
     zoomCount: currentPlan.dynamicZooms.length,
@@ -726,6 +893,12 @@ ${instruction}`;
       ...(typeof patch.removeSilences === 'boolean'
         ? { removeSilences: patch.removeSilences }
         : {}),
+      ...(typeof patch.studioAudioEnhance === 'boolean'
+        ? { studioAudioEnhance: patch.studioAudioEnhance }
+        : {}),
+      ...(typeof patch.applyBrandLogo === 'boolean'
+        ? { applyBrandLogo: patch.applyBrandLogo }
+        : {}),
       ...(typeof patch.progressBar === 'boolean' ? { progressBar: patch.progressBar } : {}),
       ...(typeof patch.vignette === 'boolean' ? { vignette: patch.vignette } : {}),
       ...(typeof patch.sharpen === 'boolean' ? { sharpen: patch.sharpen } : {}),
@@ -745,7 +918,7 @@ ${instruction}`;
     };
   }
 
-  // Lightweight offline deterministic command fallback if Ollama is offline
+  // Deterministic offline fallback
   const lower = instruction.toLowerCase();
   const next: MarketingEditPlan = { ...currentPlan };
   const changes: string[] = [];
@@ -794,19 +967,21 @@ ${instruction}`;
     changes.push(next.removeSilences ? 'activada eliminación de silencios' : 'desactivada eliminación de silencios');
   }
 
+  if (lower.includes('audio') || lower.includes('ruido')) {
+    next.studioAudioEnhance = true;
+    changes.push('activada mejora de audio de estudio');
+  }
+
   return {
     plan: next,
     reply:
       changes.length > 0
         ? `Apliqué estos ajustes al plan: ${changes.join(', ')}.`
-        : 'Conecta Ollama en la sección "Modelos IA" para ediciones conversacionales libres, o ajusta cualquier parámetro desde el panel derecho.',
+        : 'Conecta Ollama en la sección "Modelos & GPU" para ediciones conversacionales libres, o ajusta cualquier parámetro desde el panel derecho.',
     usedLlm: false,
   };
 }
 
-/**
- * Remaps original timeline timestamps onto the compressed timeline after jump-cuts.
- */
 function remapCaptionsToKeepSegments(
   captions: StyledCaption[],
   keepSegments: KeepSegment[],
@@ -899,7 +1074,6 @@ function buildDynamicZoomFilter(
     .slice(0, 10);
   if (valid.length === 0) return null;
 
-  // Smooth trapezoidal ramp expression per zoom cue: 0 -> (intensity - 1) -> 0
   const terms = valid.map((z) => {
     const delta = (Math.min(1.25, z.intensity) - 1).toFixed(3);
     const s = z.start.toFixed(2);
@@ -913,10 +1087,57 @@ function buildDynamicZoomFilter(
   return `scale=w='${wExpr}':h='${hExpr}':eval=frame,crop=${width}:${height}:'(iw-${width})/2':'(ih-${height})/2'`;
 }
 
+function getLogoOverlayCoords(corner: LogoCorner, pad = 36): { x: string; y: string } {
+  switch (corner) {
+    case 'top-left':
+      return { x: `${pad}`, y: `${pad + 18}` };
+    case 'bottom-left':
+      return { x: `${pad}`, y: `H-h-${pad}` };
+    case 'bottom-right':
+      return { x: `W-w-${pad}`, y: `H-h-${pad}` };
+    case 'top-right':
+    default:
+      return { x: `W-w-${pad}`, y: `${pad + 18}` };
+  }
+}
+
 function parseTimeToSeconds(hhmmss: string): number {
   const parts = hhmmss.split(':').map(Number);
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
   return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+
+async function generateThumbnailFromVideo(
+  renderedVideoPath: string,
+  totalDuration: number
+): Promise<string | undefined> {
+  const ffmpegPath = getFfmpegBinaryPath();
+  const thumbPath = renderedVideoPath.replace(/\.[^.]+$/, '_thumbnail.png');
+  const seekTime = Math.min(1.2, Math.max(0.2, totalDuration * 0.22));
+  try {
+    await execFileAsync(
+      ffmpegPath,
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-ss',
+        seekTime.toFixed(2),
+        '-i',
+        renderedVideoPath,
+        '-frames:v',
+        '1',
+        '-q:v',
+        '2',
+        thumbPath,
+      ],
+      { timeout: 15_000 }
+    );
+    return fs.existsSync(thumbPath) ? thumbPath : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function renderMarketingVideo(params: {
@@ -925,7 +1146,14 @@ export async function renderMarketingVideo(params: {
   plan: MarketingEditPlan;
   outputPath: string;
   onProgress: (progress: VideoRenderProgress) => void;
-}): Promise<{ ok: boolean; outputPath?: string; srtPath?: string; encoder?: string; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  outputPath?: string;
+  srtPath?: string;
+  thumbnailPath?: string;
+  encoder?: string;
+  error?: string;
+}> {
   const { sourcePath, metadata, plan, outputPath, onProgress } = params;
   renderCancelled = false;
 
@@ -960,7 +1188,36 @@ export async function renderMarketingVideo(params: {
     // Non-fatal
   }
 
+  // Track dynamic FFmpeg input indices cleanly:
+  // Input 0: Main source video
+  let nextInputIdx = 1;
+  const extraInputArgs: string[] = [];
+
   const hasMusic = Boolean(plan.bgMusicPath && fs.existsSync(plan.bgMusicPath));
+  let musicInputIdx = -1;
+  if (hasMusic && plan.bgMusicPath) {
+    musicInputIdx = nextInputIdx++;
+    extraInputArgs.push('-stream_loop', '-1', '-i', plan.bgMusicPath);
+  }
+
+  const hasBrandLogo = Boolean(
+    plan.applyBrandLogo && plan.brandLogoPath && fs.existsSync(plan.brandLogoPath)
+  );
+  let logoInputIdx = -1;
+  if (hasBrandLogo && plan.brandLogoPath) {
+    logoInputIdx = nextInputIdx++;
+    extraInputArgs.push('-i', plan.brandLogoPath);
+  }
+
+  const validBrolls: Array<{ cue: BrollCue; inputIdx: number }> = [];
+  for (const cue of (plan.brollCues ?? []).slice(0, 6)) {
+    if (cue.imagePath && fs.existsSync(cue.imagePath) && cue.end > cue.start + 0.2) {
+      const idx = nextInputIdx++;
+      extraInputArgs.push('-loop', '1', '-i', cue.imagePath);
+      validBrolls.push({ cue, inputIdx: idx });
+    }
+  }
+
   const needsConcat =
     plan.removeSilences &&
     activeKeepSegments.length > 0 &&
@@ -999,8 +1256,8 @@ export async function renderMarketingVideo(params: {
     }
   }
 
-  // 2. Smart reframe, dynamic punch-in zooms, color grading, ASS marketing overlays
-  const postVideoChain: string[] = [
+  // 2. Smart reframe, dynamic punch-in zooms, color grading
+  const baseVideoChain: string[] = [
     `scale=${width}:${height}:force_original_aspect_ratio=increase`,
     `crop=${width}:${height}`,
     'setsar=1',
@@ -1008,16 +1265,59 @@ export async function renderMarketingVideo(params: {
 
   const zoomFilter = buildDynamicZoomFilter(width, height, plan.dynamicZooms);
   if (zoomFilter) {
-    postVideoChain.push(zoomFilter);
+    baseVideoChain.push(zoomFilter);
+  }
+  baseVideoChain.push(...getColorGradeFilters(plan.colorGrade, plan.sharpen, plan.vignette));
+
+  filterSteps.push(`[${videoLabel}]${baseVideoChain.join(',')}[vbase]`);
+  videoLabel = 'vbase';
+
+  // 3. B-Roll Product Images (overlaid BEFORE subtitles/Hook/CTA so captions stay crisp on top)
+  validBrolls.forEach(({ cue, inputIdx }, idx) => {
+    const s = Math.max(0, cue.start).toFixed(2);
+    const e = Math.min(totalOutputDuration, cue.end).toFixed(2);
+    const dur = Math.max(0.3, Number(e) - Number(s)).toFixed(2);
+    const outLabel = `vbroll${idx}`;
+    if (cue.layout === 'pip-top') {
+      const pipW = Math.round((width * 0.58) / 2) * 2;
+      const pipH = Math.round((height * 0.28) / 2) * 2;
+      const pipY = Math.round(height * 0.19);
+      filterSteps.push(
+        `[${inputIdx}:v]scale=${pipW}:${pipH}:force_original_aspect_ratio=decrease,pad=${pipW}:${pipH}:(ow-iw)/2:(oh-ih)/2:color=black@0.65[bimg${idx}]`
+      );
+      filterSteps.push(
+        `[${videoLabel}][bimg${idx}]overlay=x=(W-w)/2:y=${pipY}:enable='between(t,${s},${e})':shortest=1[${outLabel}]`
+      );
+    } else {
+      // Fullscreen B-Roll with gentle Ken Burns zoom-in
+      const zoomExpr = `1+0.08*min(1,max(0,(t-${s})/${dur}))`;
+      filterSteps.push(
+        `[${inputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},scale=w='trunc(${width}*(${zoomExpr})/2)*2':h='trunc(${height}*(${zoomExpr})/2)*2':eval=frame,crop=${width}:${height}:'(iw-${width})/2':'(ih-${height})/2'[bimg${idx}]`
+      );
+      filterSteps.push(
+        `[${videoLabel}][bimg${idx}]overlay=x=0:y=0:enable='between(t,${s},${e})':shortest=1[${outLabel}]`
+      );
+    }
+    videoLabel = outLabel;
+  });
+
+  // 4. Burn ASS marketing overlays (Hook + Dynamic Subtitles + CTA)
+  filterSteps.push(`[${videoLabel}]ass='${escapePathForFfmpegFilter(assPath)}'[vsub]`);
+  videoLabel = 'vsub';
+
+  // 5. Brand Logo Watermark Overlay
+  if (hasBrandLogo && logoInputIdx >= 0) {
+    const logoW = Math.max(48, Math.round((width * Math.max(8, Math.min(35, plan.brandLogoScale || 16))) / 100));
+    const alpha = Math.max(0.2, Math.min(1, plan.brandLogoOpacity || 0.9)).toFixed(2);
+    const { x, y } = getLogoOverlayCoords(plan.brandLogoCorner || 'top-right');
+    filterSteps.push(
+      `[${logoInputIdx}:v]scale=${logoW}:-1,format=rgba,colorchannelmixer=aa=${alpha}[brandlogo]`
+    );
+    filterSteps.push(`[${videoLabel}][brandlogo]overlay=x=${x}:y=${y}[vlogo]`);
+    videoLabel = 'vlogo';
   }
 
-  postVideoChain.push(...getColorGradeFilters(plan.colorGrade, plan.sharpen, plan.vignette));
-  postVideoChain.push(`ass='${escapePathForFfmpegFilter(assPath)}'`);
-
-  filterSteps.push(`[${videoLabel}]${postVideoChain.join(',')}[vstyled]`);
-  videoLabel = 'vstyled';
-
-  // 3. Animated retention progress bar across the top edge
+  // 6. Animated retention progress bar across top edge
   if (plan.progressBar && totalOutputDuration > 0.5) {
     const hexClean = (plan.progressBarColor || '#6366F1').replace('#', '');
     const barH = plan.aspectRatio === '9:16' ? 12 : 10;
@@ -1030,25 +1330,33 @@ export async function renderMarketingVideo(params: {
     videoLabel = 'vfinal';
   }
 
-  // 4. Audio mastering + optional background music with auto-ducking
-  if (hasMusic && metadata.hasAudio && audioLabel) {
+  // 7. Studio Voice Audio Mastering (Noise Reduction + Voice Compressor + -14 LUFS Loudness)
+  if (metadata.hasAudio && audioLabel && plan.studioAudioEnhance) {
+    filterSteps.push(
+      `[${audioLabel}]highpass=f=85,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=15:release=180,loudnorm=I=-14:TP=-1.5:LRA=9[astudio]`
+    );
+    audioLabel = 'astudio';
+  }
+
+  // 8. Background music with auto-ducking
+  if (hasMusic && musicInputIdx >= 0 && metadata.hasAudio && audioLabel) {
     const vol = Math.max(0.04, Math.min(0.6, plan.bgMusicVolume || 0.16)).toFixed(2);
     if (plan.autoDucking) {
       filterSteps.push(`[${audioLabel}]asplit=2[voice_main][voice_sc]`);
-      filterSteps.push(`[1:a]volume=${vol}[music_raw]`);
+      filterSteps.push(`[${musicInputIdx}:a]volume=${vol}[music_raw]`);
       filterSteps.push(
         `[music_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=6:attack=25:release=320[music_duck]`
       );
       filterSteps.push(`[voice_main][music_duck]amix=inputs=2:duration=first:normalize=0[afinal]`);
       audioLabel = 'afinal';
     } else {
-      filterSteps.push(`[1:a]volume=${vol}[music_raw]`);
+      filterSteps.push(`[${musicInputIdx}:a]volume=${vol}[music_raw]`);
       filterSteps.push(`[${audioLabel}][music_raw]amix=inputs=2:duration=first:normalize=0[afinal]`);
       audioLabel = 'afinal';
     }
-  } else if (hasMusic && !metadata.hasAudio) {
+  } else if (hasMusic && musicInputIdx >= 0 && !metadata.hasAudio) {
     const vol = Math.max(0.1, Math.min(0.8, plan.bgMusicVolume || 0.3)).toFixed(2);
-    filterSteps.push(`[1:a]volume=${vol},atrim=0:${totalOutputDuration.toFixed(2)}[afinal]`);
+    filterSteps.push(`[${musicInputIdx}:a]volume=${vol},atrim=0:${totalOutputDuration.toFixed(2)}[afinal]`);
     audioLabel = 'afinal';
   }
 
@@ -1056,11 +1364,7 @@ export async function renderMarketingVideo(params: {
 
   const runEncodeAttempt = (encoder: 'h264_nvenc' | 'libx264'): Promise<{ ok: boolean; error?: string }> =>
     new Promise((resolve) => {
-      const args: string[] = ['-y', '-hide_banner', '-i', sourcePath];
-      if (hasMusic && plan.bgMusicPath) {
-        args.push('-stream_loop', '-1', '-i', plan.bgMusicPath);
-      }
-
+      const args: string[] = ['-y', '-hide_banner', '-i', sourcePath, ...extraInputArgs];
       args.push('-filter_complex', filterComplex, '-map', `[${videoLabel}]`);
       if (audioLabel) {
         args.push('-map', `[${audioLabel}]`, '-c:a', 'aac', '-b:a', '192k');
@@ -1089,7 +1393,7 @@ export async function renderMarketingVideo(params: {
         const speedMatch = text.match(/speed=\s*([0-9.]+x)/);
         if (timeMatch) {
           const curSec = parseTimeToSeconds(timeMatch[1]);
-          const pct = Math.min(99, Math.max(5, Math.round((curSec / Math.max(0.5, totalOutputDuration)) * 100)));
+          const pct = Math.min(96, Math.max(5, Math.round((curSec / Math.max(0.5, totalOutputDuration)) * 96)));
           onProgress({
             stage: 'rendering',
             percent: pct,
@@ -1126,7 +1430,6 @@ export async function renderMarketingVideo(params: {
     let encoderUsed: 'h264_nvenc' | 'libx264' = hw.activeVideoEncoder;
     let res = await runEncodeAttempt(encoderUsed);
 
-    // Automatic transparent fallback from NVENC to libx264 if GPU encoder rejects parameters
     if (!res.ok && !renderCancelled && encoderUsed === 'h264_nvenc') {
       encoderUsed = 'libx264';
       onProgress({
@@ -1147,18 +1450,31 @@ export async function renderMarketingVideo(params: {
       return { ok: false, error: res.error };
     }
 
+    // 9. Automatic Marketing Thumbnail PNG
+    let thumbnailPath: string | undefined;
+    if (plan.generateThumbnail) {
+      onProgress({
+        stage: 'thumbnail',
+        percent: 98,
+        encoder: encoderUsed === 'h264_nvenc' ? 'NVIDIA NVENC' : 'CPU libx264',
+      });
+      thumbnailPath = await generateThumbnailFromVideo(outputPath, totalOutputDuration);
+    }
+
     onProgress({
       stage: 'done',
       percent: 100,
       encoder: encoderUsed === 'h264_nvenc' ? 'NVIDIA NVENC' : 'CPU libx264',
       outputPath,
       srtPath: fs.existsSync(srtPath) ? srtPath : undefined,
+      thumbnailPath,
     });
 
     return {
       ok: true,
       outputPath,
       srtPath: fs.existsSync(srtPath) ? srtPath : undefined,
+      thumbnailPath,
       encoder: encoderUsed === 'h264_nvenc' ? 'NVIDIA NVENC' : 'CPU libx264',
     };
   } finally {

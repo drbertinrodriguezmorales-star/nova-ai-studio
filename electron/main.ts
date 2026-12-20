@@ -1,14 +1,17 @@
+import crypto from 'crypto';
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import type {
   AppSettings,
   ChatConversation,
+  ChatImageAttachment,
   KnowledgeDoc,
   MarketingEditPlan,
   MarketingGoalPreset,
   VideoAnalysisResult,
   VideoMetadata,
+  WebSearchResult,
 } from '../shared/types';
 import {
   getCodeWorkspaceState,
@@ -45,10 +48,16 @@ import {
 import {
   analyzeVideoForMarketing,
   cancelActiveRender,
+  extractViralClips,
   generateAiMarketingEditPlan,
   refineMarketingEditPlan,
   renderMarketingVideo,
 } from './services/videoDirectorService';
+import {
+  fetchWebPageDigest,
+  gatherWebContextForPrompt,
+  searchWeb,
+} from './services/webService';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -99,6 +108,30 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
+function readLocalImageAttachment(filePath: string): ChatImageAttachment | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const ext = path.extname(filePath).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+    };
+    const mimeType = mimeMap[ext] || 'image/png';
+    const base64 = fs.readFileSync(filePath).toString('base64');
+    return {
+      id: crypto.randomUUID(),
+      name: path.basename(filePath),
+      filePath,
+      mimeType,
+      base64,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function registerIpcHandlers(): void {
   // App & shell
   ipcMain.handle('app:get-info', () => ({
@@ -127,7 +160,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle('settings:load', () => loadSettings());
   ipcMain.handle('settings:save', (_e, partial: Partial<AppSettings>) => saveSettings(partial));
 
-  // Local LLM / Ollama
+  // Optional Web Search & URL Reader
+  ipcMain.handle('web:search', (_e, query: string, maxResults = 5) =>
+    searchWeb(query, maxResults)
+  );
+  ipcMain.handle('web:read-url', (_e, url: string) => fetchWebPageDigest(url));
+
+  // Local LLM / Ollama + Vision
   ipcMain.handle('llm:ollama-status', () => getOllamaStatus());
   ipcMain.handle('llm:ollama-start', () => startOllamaServer());
   ipcMain.handle('llm:ollama-install', () => installOllamaWindows());
@@ -138,6 +177,24 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('llm:delete-model', (_e, model: string) => deleteOllamaModel(model));
   ipcMain.handle('llm:abort-stream', (_e, requestId: string) => abortStream(requestId));
+
+  ipcMain.handle('chat:pick-images', async () => {
+    if (!mainWindow) return [];
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Adjuntar imágenes para Visión IA Local',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    });
+    if (res.canceled) return [];
+    return res.filePaths
+      .slice(0, 4)
+      .map(readLocalImageAttachment)
+      .filter((x): x is ChatImageAttachment => Boolean(x));
+  });
+
+  ipcMain.handle('chat:read-image', (_e, filePath: string) =>
+    readLocalImageAttachment(filePath)
+  );
 
   ipcMain.handle(
     'llm:stream-chat',
@@ -150,6 +207,8 @@ function registerIpcHandlers(): void {
         temperature?: number;
         useRag?: boolean;
         ragQuery?: string;
+        useWeb?: boolean;
+        webQuery?: string;
       }
     ) => {
       const settings = loadSettings();
@@ -158,16 +217,32 @@ function registerIpcHandlers(): void {
           ? queryKnowledgeBase(payload.ragQuery, settings.maxContextDocs || 5)
           : [];
 
+      let webSources: WebSearchResult[] = [];
+      let webContextBlock = '';
+      if (payload.useWeb && payload.webQuery) {
+        const webResult = await gatherWebContextForPrompt(payload.webQuery);
+        webSources = webResult.sources;
+        webContextBlock = webResult.contextBlock;
+      }
+
       const messages: LlmMessageInput[] = [...payload.messages];
+      const extraContextParts: string[] = [];
       if (citations.length > 0) {
-        const ragContext = formatRagContextBlock(citations);
+        extraContextParts.push(formatRagContextBlock(citations));
+      }
+      if (webContextBlock) {
+        extraContextParts.push(webContextBlock);
+      }
+
+      if (extraContextParts.length > 0) {
+        const joined = extraContextParts.join('\n\n====================================\n\n');
         if (messages[0]?.role === 'system') {
           messages[0] = {
             role: 'system',
-            content: `${messages[0].content}\n\n${ragContext}`,
+            content: `${messages[0].content}\n\n${joined}`,
           };
         } else {
-          messages.unshift({ role: 'system', content: ragContext });
+          messages.unshift({ role: 'system', content: joined });
         }
       }
 
@@ -194,6 +269,7 @@ function registerIpcHandlers(): void {
       return {
         ...result,
         citations,
+        webSources,
       };
     }
   );
@@ -284,6 +360,19 @@ function registerIpcHandlers(): void {
     return res.canceled ? null : res.filePaths[0] ?? null;
   });
 
+  ipcMain.handle('video:pick-image', async (_e, title?: string) => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: title || 'Seleccionar imagen PNG / JPG local',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp'] },
+        { name: 'Todos los archivos', extensions: ['*'] },
+      ],
+    });
+    return res.canceled ? null : res.filePaths[0] ?? null;
+  });
+
   ipcMain.handle('video:pick-export-path', async (_e, defaultName: string) => {
     if (!mainWindow) return null;
     const safeName = defaultName.replace(/[^a-zA-Z0-9_\-. ]/g, '_');
@@ -314,8 +403,15 @@ function registerIpcHandlers(): void {
         goal: MarketingGoalPreset;
         userBrief: string;
         useRagContext: boolean;
+        useWebContext?: boolean;
       }
     ) => generateAiMarketingEditPlan(payload)
+  );
+
+  ipcMain.handle(
+    'video:extract-viral-clips',
+    (_e, payload: { analysis: VideoAnalysisResult; goal: MarketingGoalPreset }) =>
+      extractViralClips(payload)
   );
 
   ipcMain.handle(
@@ -352,12 +448,11 @@ app.whenReady().then(async () => {
 
   const hw = await detectHardwareProfile(true);
   console.log(
-    `[NovaAI Studio] GPU: ${hw.gpu.name} (${hw.gpu.vramTotalMB} MB) | Encoder: ${hw.activeVideoEncoder} | RAM: ${hw.totalRamGB} GB`
+    `[NovaAI Studio v${app.getVersion()}] GPU: ${hw.gpu.name} (${hw.gpu.vramTotalMB} MB) | Encoder: ${hw.activeVideoEncoder} | RAM: ${hw.totalRamGB} GB`
   );
 
   mainWindow = createMainWindow();
 
-  // Automated headless smoke test hook
   if (process.env.NOVAAI_SMOKE_TEST === '1' && mainWindow) {
     const errors: string[] = [];
     mainWindow.webContents.on('console-message', (_e, level, msg) => {

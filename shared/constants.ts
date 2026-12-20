@@ -1,9 +1,22 @@
 import type {
   AppSettings,
+  BrandKit,
   MarketingGoalPreset,
   RecommendedModelSpec,
   SubtitleStylePreset,
 } from './types';
+
+export const DEFAULT_BRAND_KIT: BrandKit = {
+  enabled: false,
+  brandName: '',
+  logoPath: null,
+  logoCorner: 'top-right',
+  logoScale: 16,
+  logoOpacity: 0.9,
+  primaryColor: '#6366F1',
+  accentColor: '#FACC15',
+  defaultCta: 'ESCRÍBENOS AHORA Y AGENDA HOY',
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   provider: 'ollama',
@@ -12,12 +25,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   openaiCompatibleApiKey: 'local-key',
   activeModel: 'qwen2.5:7b',
   coderModel: 'qwen2.5-coder:7b',
+  visionModel: 'qwen2.5vl:7b',
   whisperModel: 'Xenova/whisper-base',
   forceCpuVideo: false,
+  webSearchEnabledDefault: false,
   systemPrompt:
-    'Eres NovaAI, un asistente local 100% privado y experto en marketing digital, redacción persuasiva, análisis de documentos y programación. Responde en español de forma clara, práctica y estructurada.',
+    'Eres NovaAI, un asistente local 100% privado y experto en marketing digital, redacción persuasiva, análisis de documentos, visión de productos y programación. Responde en español de forma clara, práctica y estructurada.',
   temperature: 0.7,
   maxContextDocs: 5,
+  brandKit: { ...DEFAULT_BRAND_KIT },
 };
 
 export const RECOMMENDED_MODELS: RecommendedModelSpec[] = [
@@ -60,6 +76,26 @@ export const RECOMMENDED_MODELS: RecommendedModelSpec[] = [
     sizeLabel: '~4.7 GB',
     description:
       'Especializado en programación, depuración, arquitectura y refactorización de código local.',
+  },
+  {
+    id: 'qwen2.5vl:7b',
+    name: 'Qwen 2.5 VL 7B (Visión IA)',
+    category: 'vision',
+    tier: 'balanced',
+    vramMinGB: 8,
+    sizeLabel: '~6.0 GB',
+    description:
+      'Lee y analiza fotos de productos, anuncios, flyers y capturas de pantalla directamente en tu GPU NVIDIA.',
+  },
+  {
+    id: 'llama3.2-vision:11b',
+    name: 'Llama 3.2 Vision 11B (Visión Pro)',
+    category: 'vision',
+    tier: 'pro',
+    vramMinGB: 10,
+    sizeLabel: '~7.9 GB',
+    description:
+      'Modelo multimodal de Meta de alta precisión para crítica visual de diseño, marketing y OCR en imágenes.',
   },
   {
     id: 'gemma2:9b',

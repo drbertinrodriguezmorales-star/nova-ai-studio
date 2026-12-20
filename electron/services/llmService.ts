@@ -256,6 +256,7 @@ export async function deleteOllamaModel(model: string): Promise<{ ok: boolean; e
 export interface LlmMessageInput {
   role: 'system' | 'user' | 'assistant';
   content: string;
+  images?: Array<{ base64: string; mimeType?: string }>;
 }
 
 export function abortStream(requestId: string): void {
@@ -266,7 +267,26 @@ export function abortStream(requestId: string): void {
   }
 }
 
-async function resolveModelName(settings: AppSettings, requestedModel?: string): Promise<string> {
+async function resolveModelName(
+  settings: AppSettings,
+  requestedModel?: string,
+  hasImages = false
+): Promise<string> {
+  if (hasImages) {
+    if (settings.provider === 'ollama') {
+      const status = await getOllamaStatus();
+      if (status.models.length > 0) {
+        const exactVision = status.models.find((m) => m.name === settings.visionModel);
+        if (exactVision) return exactVision.name;
+        const detectedVision = status.models.find((m) =>
+          /vl|vision|llava|bakllava|moondream|minicpm-v|gemma3/i.test(m.name)
+        );
+        if (detectedVision) return detectedVision.name;
+      }
+    }
+    return settings.visionModel || requestedModel || settings.activeModel || 'qwen2.5vl:7b';
+  }
+
   if (requestedModel && requestedModel.trim()) return requestedModel.trim();
   if (settings.provider === 'ollama') {
     const status = await getOllamaStatus();
@@ -287,7 +307,8 @@ export async function streamChatCompletion(params: {
   onDelta: (chunk: string) => void;
 }): Promise<{ ok: boolean; fullText: string; modelUsed: string; error?: string }> {
   const settings = loadSettings();
-  const modelUsed = await resolveModelName(settings, params.model);
+  const hasImages = params.messages.some((m) => Array.isArray(m.images) && m.images.length > 0);
+  const modelUsed = await resolveModelName(settings, params.model, hasImages);
   const temperature = params.temperature ?? settings.temperature ?? 0.7;
 
   const controller = new AbortController();
@@ -298,6 +319,24 @@ export async function streamChatCompletion(params: {
   try {
     if (settings.provider === 'openai-compatible') {
       const baseUrl = normalizeBaseUrl(settings.openaiCompatibleUrl || 'http://127.0.0.1:1234/v1');
+      const openAiMessages = params.messages.map((m) => {
+        if (m.images && m.images.length > 0) {
+          return {
+            role: m.role,
+            content: [
+              { type: 'text', text: m.content },
+              ...m.images.map((img) => ({
+                type: 'image_url',
+                image_url: {
+                  url: `data:${img.mimeType || 'image/png'};base64,${img.base64}`,
+                },
+              })),
+            ],
+          };
+        }
+        return { role: m.role, content: m.content };
+      });
+
       const res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
@@ -308,7 +347,7 @@ export async function streamChatCompletion(params: {
         },
         body: JSON.stringify({
           model: modelUsed,
-          messages: params.messages,
+          messages: openAiMessages,
           temperature,
           stream: true,
         }),
@@ -353,14 +392,22 @@ export async function streamChatCompletion(params: {
       return { ok: true, fullText, modelUsed };
     }
 
-    // Native Ollama streaming API
+    // Native Ollama streaming API (supports multimodal images array)
     const baseUrl = normalizeBaseUrl(settings.ollamaUrl || 'http://127.0.0.1:11434');
+    const ollamaMessages = params.messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+      ...(m.images && m.images.length > 0
+        ? { images: m.images.map((img) => img.base64) }
+        : {}),
+    }));
+
     const res = await fetch(`${baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: modelUsed,
-        messages: params.messages,
+        messages: ollamaMessages,
         stream: true,
         options: {
           temperature,

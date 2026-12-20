@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import fs from 'fs';
 import path from 'path';
-import { DEFAULT_SETTINGS } from '../../shared/constants';
+import { DEFAULT_BRAND_KIT, DEFAULT_SETTINGS } from '../../shared/constants';
 import type { AppSettings, ChatConversation } from '../../shared/types';
 
 function ensureDir(dirPath: string): void {
@@ -40,22 +40,31 @@ export function loadSettings(): AppSettings {
   try {
     const filePath = getSettingsPath();
     if (!fs.existsSync(filePath)) {
-      return { ...DEFAULT_SETTINGS };
+      return { ...DEFAULT_SETTINGS, brandKit: { ...DEFAULT_BRAND_KIT } };
     }
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Partial<AppSettings>;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      brandKit: {
+        ...DEFAULT_BRAND_KIT,
+        ...(parsed.brandKit ?? {}),
+      },
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, brandKit: { ...DEFAULT_BRAND_KIT } };
   }
 }
 
 export function saveSettings(partial: Partial<AppSettings>): AppSettings {
+  const current = loadSettings();
   const next: AppSettings = {
-    ...loadSettings(),
+    ...current,
     ...partial,
+    brandKit: {
+      ...current.brandKit,
+      ...(partial.brandKit ?? {}),
+    },
   };
   try {
     fs.writeFileSync(getSettingsPath(), JSON.stringify(next, null, 2), 'utf-8');
