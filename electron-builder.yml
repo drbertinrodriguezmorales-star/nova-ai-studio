@@ -32,6 +32,7 @@ asarUnpack:
 
 win:
   icon: build/icon.ico
+  artifactName: NovaAI-Studio-${version}-Windows-Portable.${ext}
   target:
     - target: nsis
       arch:
@@ -49,9 +50,6 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: NovaAI Studio
   artifactName: NovaAI-Studio-Setup-${version}.exe
-
-zip:
-  artifactName: NovaAI-Studio-${version}-Windows-Portable.zip
 
 linux:
   icon: build/icon.png
