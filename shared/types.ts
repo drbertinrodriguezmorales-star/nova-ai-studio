@@ -215,6 +215,18 @@ export type SubtitleStylePreset =
   | 'bold-box'
   | 'editorial';
 
+export type CapcutIntroEffect = 'none' | 'flash-white' | 'zoom-punch' | 'fade-in';
+
+export type CapcutVisualEffect =
+  | 'none'
+  | 'blur-background'
+  | 'glow-dreamy'
+  | 'glitch-rgb'
+  | 'retro-vhs'
+  | 'cinema-bars';
+
+export type CapcutSubtitleAnimation = 'karaoke' | 'pop' | 'slide-up' | 'fade';
+
 export interface VideoMetadata {
   filePath: string;
   fileName: string;
@@ -303,6 +315,10 @@ export interface MarketingEditPlan {
   ctaText: string;
   ctaDurationSec: number;
   colorGrade: ColorGradePreset;
+  introEffect: CapcutIntroEffect;
+  outroFade: boolean;
+  visualEffect: CapcutVisualEffect;
+  impactFlashes: boolean;
   vignette: boolean;
   sharpen: boolean;
   studioAudioEnhance: boolean;
@@ -315,6 +331,7 @@ export interface MarketingEditPlan {
   progressBar: boolean;
   progressBarColor: string;
   subtitleStyle: SubtitleStylePreset;
+  subtitleAnimation: CapcutSubtitleAnimation;
   subtitleFontSize: number;
   subtitlePrimaryColor: string;
   subtitleHighlightColor: string;

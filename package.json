@@ -1,6 +1,6 @@
 {
   "name": "nova-ai-studio",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "NovaAI Studio — Estudio de IA 100% Offline para Windows con NVIDIA GPU: Director de Video Marketing IA, Chat Local, Documentos RAG y Asistente de Código",
   "author": "NovaAI Studio",
   "main": "dist-electron/electron/main.js",

@@ -29,6 +29,9 @@ import {
 import { MARKETING_GOALS, SUBTITLE_STYLE_DEFAULTS } from '@shared/constants';
 import type {
   AspectRatioPreset,
+  CapcutIntroEffect,
+  CapcutSubtitleAnimation,
+  CapcutVisualEffect,
   ColorGradePreset,
   LogoCorner,
   MarketingEditPlan,
@@ -49,21 +52,30 @@ function formatSec(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-function cssFilterForGrade(grade: ColorGradePreset): string {
+function cssFilterForGrade(grade: ColorGradePreset, fx?: CapcutVisualEffect): string {
+  const parts: string[] = [];
   switch (grade) {
     case 'vibrant':
-      return 'contrast(1.09) saturate(1.28) brightness(1.02)';
+      parts.push('contrast(1.09) saturate(1.28) brightness(1.02)');
+      break;
     case 'cinematic':
-      return 'contrast(1.14) saturate(0.92) brightness(0.97)';
+      parts.push('contrast(1.14) saturate(0.92) brightness(0.97)');
+      break;
     case 'warm-luxury':
-      return 'contrast(1.08) saturate(1.12) sepia(0.14)';
+      parts.push('contrast(1.08) saturate(1.12) sepia(0.14)');
+      break;
     case 'clean-studio':
-      return 'contrast(1.06) saturate(1.08) brightness(1.03)';
+      parts.push('contrast(1.06) saturate(1.08) brightness(1.03)');
+      break;
     case 'high-contrast':
-      return 'contrast(1.2) saturate(1.16)';
+      parts.push('contrast(1.2) saturate(1.16)');
+      break;
     default:
-      return 'none';
+      break;
   }
+  if (fx === 'glow-dreamy') parts.push('brightness(1.06) contrast(1.04)');
+  if (fx === 'retro-vhs') parts.push('sepia(0.18) contrast(1.1) saturate(0.9)');
+  return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
 function cornerPositionClass(corner: LogoCorner): string {
@@ -89,13 +101,36 @@ const COLOR_GRADES: Array<{ id: ColorGradePreset; label: string; swatch: string 
   { id: 'original', label: 'Original', swatch: 'from-slate-600 to-slate-800' },
 ];
 
+const CAPCUT_VISUAL_EFFECTS: Array<{ id: CapcutVisualEffect; label: string; badge: string }> = [
+  { id: 'none', label: 'Sin efecto', badge: 'Limpio' },
+  { id: 'blur-background', label: 'Fondo Blur', badge: 'CapCut' },
+  { id: 'glow-dreamy', label: 'Glow Suave', badge: 'Brillo' },
+  { id: 'glitch-rgb', label: 'Glitch RGB', badge: 'Viral' },
+  { id: 'retro-vhs', label: 'Retro VHS', badge: 'Film' },
+  { id: 'cinema-bars', label: 'Barras Cine', badge: '2.35:1' },
+];
+
+const CAPCUT_INTRO_EFFECTS: Array<{ id: CapcutIntroEffect; label: string }> = [
+  { id: 'flash-white', label: 'Flash Blanco Viral' },
+  { id: 'zoom-punch', label: 'Zoom Punch Inicial' },
+  { id: 'fade-in', label: 'Fundido Suave' },
+  { id: 'none', label: 'Sin entrada' },
+];
+
+const CAPCUT_SUB_ANIMATIONS: Array<{ id: CapcutSubtitleAnimation; label: string }> = [
+  { id: 'karaoke', label: 'Karaoke Palabra x Palabra (CapCut)' },
+  { id: 'pop', label: 'Pop Rebote Viral' },
+  { id: 'slide-up', label: 'Deslizado Suave (Slide-Up)' },
+  { id: 'fade', label: 'Fundido Clásico' },
+];
+
 const QUICK_HIGHLIGHT_COLORS = ['#FACC15', '#22D3EE', '#34D399', '#FB7185', '#A78BFA', '#FB923C'];
 
 const DIRECTOR_QUICK_CHIPS = [
-  'Pon subtítulos amarillo neón más grandes',
-  'Hazlo más dinámico con más zooms',
-  'Activa audio de estudio y color cinematográfico',
-  'Cambia a formato horizontal 16:9',
+  'Pon efecto Glitch RGB y subtítulos Karaoke CapCut',
+  'Activa fondo desenfocado CapCut y flash blanco',
+  'Cambia a Glow suave con subtítulos amarillo neón',
+  'Activa barras cinematográficas y audio de estudio',
 ];
 
 export const VideoMarketingStudio: React.FC = () => {
@@ -432,7 +467,7 @@ export const VideoMarketingStudio: React.FC = () => {
               Director de Video Marketing IA
             </h1>
             <span className="rounded-full bg-nova-accent/15 px-2 py-0.5 text-[10px] font-semibold text-nova-accentHover">
-              v1.1
+              v1.2
             </span>
           </div>
           <p className="mt-1 text-[11.5px] text-nova-muted">
@@ -837,15 +872,27 @@ export const VideoMarketingStudio: React.FC = () => {
                 src={mediaSrc}
                 controls
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                className="h-full w-full object-cover transition-transform duration-300"
+                className={`h-full w-full transition-transform duration-300 ${
+                  previewMode === 'draft' && videoPlan?.visualEffect === 'blur-background'
+                    ? 'object-contain'
+                    : 'object-cover'
+                }`}
                 style={{
                   filter:
                     previewMode === 'draft' && videoPlan
-                      ? cssFilterForGrade(videoPlan.colorGrade)
+                      ? cssFilterForGrade(videoPlan.colorGrade, videoPlan.visualEffect)
                       : 'none',
                   transform: `scale(${activeZoomScale})`,
                 }}
               />
+
+              {/* Live CapCut Cinema Bars Preview */}
+              {previewMode === 'draft' && videoPlan?.visualEffect === 'cinema-bars' && (
+                <>
+                  <div className="pointer-events-none absolute left-0 right-0 top-0 h-[8.5%] bg-black" />
+                  <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-[8.5%] bg-black" />
+                </>
+              )}
 
               {/* Live B-Roll Product Image Overlay Preview */}
               {activeBroll && (
@@ -911,7 +958,7 @@ export const VideoMarketingStudio: React.FC = () => {
                 </div>
               )}
 
-              {/* Live Highlighted Subtitles */}
+              {/* Live Highlighted / Karaoke CapCut Subtitles */}
               {previewMode === 'draft' && videoPlan && activeCaption && (
                 <div
                   className="pointer-events-none absolute left-4 right-4 flex justify-center"
@@ -933,20 +980,37 @@ export const VideoMarketingStudio: React.FC = () => {
                           : 'none',
                     }}
                   >
-                    {activeCaption.text.split(/\s+/).map((w, idx) => {
-                      const clean = w.toLowerCase().replace(/[^a-z0-9áéíóúñ]/g, '');
-                      const isHit = activeCaption.highlightWords.some(
-                        (hw) => hw.toLowerCase().replace(/[^a-z0-9áéíóúñ]/g, '') === clean
+                    {(() => {
+                      const words = activeCaption.text.split(/\s+/).filter(Boolean);
+                      const isKaraoke = (videoPlan.subtitleAnimation || 'karaoke') === 'karaoke';
+                      const progress = Math.max(
+                        0,
+                        Math.min(
+                          0.999,
+                          (currentTime - activeCaption.start) /
+                            Math.max(0.2, activeCaption.end - activeCaption.start)
+                        )
                       );
-                      return (
-                        <span
-                          key={idx}
-                          style={isHit ? { color: videoPlan.subtitleHighlightColor } : undefined}
-                        >
-                          {w}{' '}
-                        </span>
-                      );
-                    })}
+                      const karaokeIdx = Math.floor(progress * words.length);
+
+                      return words.map((w, idx) => {
+                        const clean = w.toLowerCase().replace(/[^a-z0-9áéíóúñ]/g, '');
+                        const isHit = isKaraoke
+                          ? idx === karaokeIdx
+                          : activeCaption.highlightWords.some(
+                              (hw) => hw.toLowerCase().replace(/[^a-z0-9áéíóúñ]/g, '') === clean
+                            );
+                        return (
+                          <span
+                            key={idx}
+                            className={isHit ? 'inline-block scale-105 transition-transform' : ''}
+                            style={isHit ? { color: videoPlan.subtitleHighlightColor } : undefined}
+                          >
+                            {w}{' '}
+                          </span>
+                        );
+                      });
+                    })()}
                   </div>
                 </div>
               )}
@@ -975,7 +1039,7 @@ export const VideoMarketingStudio: React.FC = () => {
                 <Play className="h-7 w-7" />
               </div>
               <h2 className="text-base font-bold text-white">
-                Director de Video Marketing IA v1.1
+                Director de Video Marketing IA v1.2 (Efectos CapCut)
               </h2>
               <p className="mt-2 text-xs leading-relaxed text-nova-muted">
                 Importa tu grabación y obtén jump-cuts automáticos, audio limpio de estudio,
@@ -1185,6 +1249,20 @@ export const VideoMarketingStudio: React.FC = () => {
                 ))}
               </select>
 
+              <select
+                value={videoPlan.subtitleAnimation || 'karaoke'}
+                onChange={(e) =>
+                  updatePlan({ subtitleAnimation: e.target.value as CapcutSubtitleAnimation })
+                }
+                className="w-full rounded-lg border border-nova-border bg-nova-bg px-2.5 py-1.5 text-xs text-white focus:border-nova-accent focus:outline-none"
+              >
+                {CAPCUT_SUB_ANIMATIONS.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-nova-muted">Color destacado</span>
                 <div className="flex items-center gap-1">
@@ -1220,6 +1298,68 @@ export const VideoMarketingStudio: React.FC = () => {
                   className="mt-1 w-full accent-nova-accent"
                 />
               </div>
+            </div>
+
+            {/* CapCut Signature Visual Effects & Transitions */}
+            <div className="space-y-2 rounded-xl border border-nova-accent/35 bg-nova-accent/5 p-2.5">
+              <label className="text-[10.5px] font-bold uppercase tracking-wider text-nova-accentHover">
+                Efectos Estilo CapCut
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {CAPCUT_VISUAL_EFFECTS.map((fx) => (
+                  <button
+                    key={fx.id}
+                    type="button"
+                    onClick={() => updatePlan({ visualEffect: fx.id })}
+                    className={`flex items-center justify-between rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                      (videoPlan.visualEffect || 'none') === fx.id
+                        ? 'border-nova-accent bg-nova-accent/25 text-white'
+                        : 'border-nova-border bg-nova-bg text-nova-muted hover:text-white'
+                    }`}
+                  >
+                    <span className="truncate font-medium">{fx.label}</span>
+                    <span className="ml-1 shrink-0 rounded bg-nova-panel px-1 py-0.5 text-[9px] text-nova-cyan">
+                      {fx.badge}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label className="text-[10.5px] text-nova-muted">Transición de Entrada (Intro)</label>
+                <select
+                  value={videoPlan.introEffect || 'flash-white'}
+                  onChange={(e) =>
+                    updatePlan({ introEffect: e.target.value as CapcutIntroEffect })
+                  }
+                  className="mt-1 w-full rounded-lg border border-nova-border bg-nova-bg px-2 py-1.5 text-xs text-white focus:border-nova-accent focus:outline-none"
+                >
+                  {CAPCUT_INTRO_EFFECTS.map((intro) => (
+                    <option key={intro.id} value={intro.id}>
+                      {intro.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between pt-0.5">
+                <span>Destellos de impacto en zooms</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(videoPlan.impactFlashes)}
+                  onChange={(e) => updatePlan({ impactFlashes: e.target.checked })}
+                  className="accent-nova-accent"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between">
+                <span>Fundido elegante al final (Outro)</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(videoPlan.outroFade)}
+                  onChange={(e) => updatePlan({ outroFade: e.target.checked })}
+                  className="accent-nova-accent"
+                />
+              </label>
             </div>
 
             {/* Color Grade */}

@@ -434,6 +434,18 @@ function buildDeterministicPlan(
     ctaText,
     ctaDurationSec: 4.0,
     colorGrade: goalDef.defaultGrade,
+    introEffect:
+      goal === 'reels-viral' || goal === 'sales-ad'
+        ? 'flash-white'
+        : goal === 'educational'
+          ? 'zoom-punch'
+          : 'fade-in',
+    outroFade: true,
+    visualEffect:
+      analysis.metadata.width > analysis.metadata.height && goalDef.defaultAspect === '9:16'
+        ? 'blur-background'
+        : 'none',
+    impactFlashes: goal === 'reels-viral' || goal === 'sales-ad',
     vignette: goal === 'testimonial' || goal === 'youtube-dynamic',
     sharpen: true,
     studioAudioEnhance: true,
@@ -446,6 +458,12 @@ function buildDeterministicPlan(
     progressBar: goal !== 'youtube-dynamic',
     progressBarColor: highlightColor,
     subtitleStyle: goalDef.defaultStyle,
+    subtitleAnimation:
+      goal === 'reels-viral' || goal === 'sales-ad'
+        ? 'karaoke'
+        : goal === 'educational'
+          ? 'pop'
+          : 'slide-up',
     subtitleFontSize: styleDef.fontSize,
     subtitlePrimaryColor: styleDef.primaryColor,
     subtitleHighlightColor: highlightColor,
@@ -811,7 +829,12 @@ Devuelve ÚNICAMENTE un JSON válido con los campos a actualizar y una respuesta
     "ctaText": "...",
     "aspectRatio": "9:16" | "16:9" | "1:1",
     "colorGrade": "vibrant" | "cinematic" | "warm-luxury" | "clean-studio" | "high-contrast" | "original",
+    "introEffect": "none" | "flash-white" | "zoom-punch" | "fade-in",
+    "outroFade": true,
+    "visualEffect": "none" | "blur-background" | "glow-dreamy" | "glitch-rgb" | "retro-vhs" | "cinema-bars",
+    "impactFlashes": true,
     "subtitleStyle": "hormozi" | "neon-cyan" | "luxury-minimal" | "bold-box" | "editorial",
+    "subtitleAnimation": "karaoke" | "pop" | "slide-up" | "fade",
     "subtitleHighlightColor": "#FACC15",
     "subtitleFontSize": 64,
     "removeSilences": true,
@@ -833,7 +856,11 @@ ${JSON.stringify(
     hookText: currentPlan.hookText,
     ctaText: currentPlan.ctaText,
     colorGrade: currentPlan.colorGrade,
+    introEffect: currentPlan.introEffect,
+    visualEffect: currentPlan.visualEffect,
+    impactFlashes: currentPlan.impactFlashes,
     subtitleStyle: currentPlan.subtitleStyle,
+    subtitleAnimation: currentPlan.subtitleAnimation,
     subtitleHighlightColor: currentPlan.subtitleHighlightColor,
     subtitleFontSize: currentPlan.subtitleFontSize,
     removeSilences: currentPlan.removeSilences,
@@ -870,6 +897,11 @@ ${instruction}`;
       ...(patch.ctaText !== undefined ? { ctaText: String(patch.ctaText) } : {}),
       ...(patch.aspectRatio ? { aspectRatio: patch.aspectRatio } : {}),
       ...(patch.colorGrade ? { colorGrade: patch.colorGrade } : {}),
+      ...(patch.introEffect ? { introEffect: patch.introEffect } : {}),
+      ...(typeof patch.outroFade === 'boolean' ? { outroFade: patch.outroFade } : {}),
+      ...(patch.visualEffect ? { visualEffect: patch.visualEffect } : {}),
+      ...(typeof patch.impactFlashes === 'boolean' ? { impactFlashes: patch.impactFlashes } : {}),
+      ...(patch.subtitleAnimation ? { subtitleAnimation: patch.subtitleAnimation } : {}),
       ...(patch.subtitleStyle && SUBTITLE_STYLE_DEFAULTS[patch.subtitleStyle]
         ? {
             subtitleStyle: patch.subtitleStyle,
@@ -950,6 +982,40 @@ ${instruction}`;
   } else if (lower.includes('9:16') || lower.includes('vertical') || lower.includes('reel') || lower.includes('tiktok')) {
     next.aspectRatio = '9:16';
     changes.push('formato 9:16 vertical');
+  }
+
+  if (lower.includes('glitch')) {
+    next.visualEffect = 'glitch-rgb';
+    changes.push('efecto CapCut Glitch RGB');
+  } else if (lower.includes('vhs') || lower.includes('retro')) {
+    next.visualEffect = 'retro-vhs';
+    changes.push('efecto CapCut Retro VHS');
+  } else if (lower.includes('glow') || lower.includes('brillo') || lower.includes('suave')) {
+    next.visualEffect = 'glow-dreamy';
+    changes.push('efecto CapCut Glow Suave');
+  } else if (lower.includes('desenfoc') || lower.includes('blur')) {
+    next.visualEffect = 'blur-background';
+    changes.push('fondo desenfocado estilo CapCut');
+  } else if (lower.includes('barra')) {
+    next.visualEffect = 'cinema-bars';
+    changes.push('barras cinematográficas');
+  }
+
+  if (lower.includes('karaoke')) {
+    next.subtitleAnimation = 'karaoke';
+    changes.push('subtítulos Karaoke CapCut palabra por palabra');
+  } else if (lower.includes('pop') || lower.includes('rebote')) {
+    next.subtitleAnimation = 'pop';
+    changes.push('animación Pop CapCut');
+  } else if (lower.includes('desliz') || lower.includes('slide')) {
+    next.subtitleAnimation = 'slide-up';
+    changes.push('animación Slide-Up');
+  }
+
+  if (lower.includes('flash')) {
+    next.introEffect = 'flash-white';
+    next.impactFlashes = true;
+    changes.push('flash blanco de entrada y destellos de impacto');
   }
 
   if (lower.includes('cinemat')) {
@@ -1057,13 +1123,6 @@ function getColorGradeFilters(grade: ColorGradePreset, sharpen: boolean, vignett
   return filters;
 }
 
-function escapePathForFfmpegFilter(filePath: string): string {
-  return filePath
-    .replace(/\\/g, '/')
-    .replace(/:/g, '\\:')
-    .replace(/'/g, "\\'");
-}
-
 function buildDynamicZoomFilter(
   width: number,
   height: number,
@@ -1078,13 +1137,13 @@ function buildDynamicZoomFilter(
     const delta = (Math.min(1.25, z.intensity) - 1).toFixed(3);
     const s = z.start.toFixed(2);
     const e = z.end.toFixed(2);
-    return `${delta}*between(t,${s},${e})*min(1,(t-${s})/0.35)*min(1,(${e}-t)/0.35)`;
+    return `${delta}*between(t,${s},${e})*max(0,min(1,(t-${s})/0.35))*max(0,min(1,(${e}-t)/0.35))`;
   });
 
-  const zoomExpr = `1+${terms.join('+')}`;
-  const wExpr = `trunc(${width}*(${zoomExpr})/2)*2`;
-  const hExpr = `trunc(${height}*(${zoomExpr})/2)*2`;
-  return `scale=w='${wExpr}':h='${hExpr}':eval=frame,crop=${width}:${height}:'(iw-${width})/2':'(ih-${height})/2'`;
+  const zoomExpr = `1+max(0,${terms.join('+')})`;
+  const wExpr = `max(${width},trunc(${width}*(${zoomExpr})/2)*2)`;
+  const hExpr = `max(${height},trunc(${height}*(${zoomExpr})/2)*2)`;
+  return `scale=w='${wExpr}':h='${hExpr}':eval=frame,crop=${width}:${height}:'max(0,(iw-${width})/2)':'max(0,(ih-${height})/2)'`;
 }
 
 function getLogoOverlayCoords(corner: LogoCorner, pad = 36): { x: string; y: string } {
@@ -1105,6 +1164,24 @@ function parseTimeToSeconds(hhmmss: string): number {
   const parts = hhmmss.split(':').map(Number);
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
   return parts[0] * 3600 + parts[1] * 60 + parts[2];
+}
+
+function extractMeaningfulFfmpegError(stderr: string, exitCode: number | null): string {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const meaningful = [...lines]
+    .reverse()
+    .find(
+      (l) =>
+        !/^conversion failed/i.test(l) &&
+        !/^error opening output/i.test(l) &&
+        !/^frame=\s*\d+/i.test(l) &&
+        (/error|invalid|unable|failed|no such|cannot|not found|incompatible/i.test(l) ||
+          l.length > 12)
+    );
+  return meaningful || lines[lines.length - 1] || `FFmpeg finalizó con código ${exitCode}`;
 }
 
 async function generateThumbnailFromVideo(
@@ -1175,9 +1252,15 @@ export async function renderMarketingVideo(params: {
     metadata.duration
   );
 
-  // Write ASS overlay & matching SRT file
+  // Write ASS overlay & filtergraph script into tmpDir and execute FFmpeg with cwd: tmpDir.
+  // Using bare ASCII relative filenames avoids ALL Windows drive-letter (C:\), space, and accent escaping bugs in libass/FFmpeg.
   const tmpDir = getTempWorkDir();
-  const assPath = path.join(tmpDir, `marketing-${Date.now()}.ass`);
+  const runStamp = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const assFileName = `marketing-${runStamp}.ass`;
+  const assPath = path.join(tmpDir, assFileName);
+  const filterScriptName = `filter-${runStamp}.txt`;
+  const filterScriptPath = path.join(tmpDir, filterScriptName);
+
   const assContent = generateMarketingAssScript(plan, mappedCaptions, totalOutputDuration);
   fs.writeFileSync(assPath, assContent, 'utf-8');
 
@@ -1197,7 +1280,7 @@ export async function renderMarketingVideo(params: {
   let musicInputIdx = -1;
   if (hasMusic && plan.bgMusicPath) {
     musicInputIdx = nextInputIdx++;
-    extraInputArgs.push('-stream_loop', '-1', '-i', plan.bgMusicPath);
+    extraInputArgs.push('-stream_loop', '-1', '-i', path.resolve(plan.bgMusicPath));
   }
 
   const hasBrandLogo = Boolean(
@@ -1206,14 +1289,14 @@ export async function renderMarketingVideo(params: {
   let logoInputIdx = -1;
   if (hasBrandLogo && plan.brandLogoPath) {
     logoInputIdx = nextInputIdx++;
-    extraInputArgs.push('-i', plan.brandLogoPath);
+    extraInputArgs.push('-i', path.resolve(plan.brandLogoPath));
   }
 
   const validBrolls: Array<{ cue: BrollCue; inputIdx: number }> = [];
   for (const cue of (plan.brollCues ?? []).slice(0, 6)) {
     if (cue.imagePath && fs.existsSync(cue.imagePath) && cue.end > cue.start + 0.2) {
       const idx = nextInputIdx++;
-      extraInputArgs.push('-loop', '1', '-i', cue.imagePath);
+      extraInputArgs.push('-loop', '1', '-i', path.resolve(cue.imagePath));
       validBrolls.push({ cue, inputIdx: idx });
     }
   }
@@ -1225,149 +1308,262 @@ export async function renderMarketingVideo(params: {
       activeKeepSegments[0].start > 0.1 ||
       activeKeepSegments[0].end < metadata.duration - 0.1);
 
-  const filterSteps: string[] = [];
-  let videoLabel = '0:v';
-  let audioLabel = metadata.hasAudio ? '0:a' : '';
+  const buildFilterGraph = (safeMode: boolean): { filterComplex: string; videoLabel: string; audioLabel: string } => {
+    const filterSteps: string[] = [];
+    let videoLabel = '0:v';
+    let audioLabel = metadata.hasAudio ? '0:a' : '';
 
-  // 1. Jump-cut trimming & concat
-  if (needsConcat) {
-    const concatInputs: string[] = [];
-    activeKeepSegments.forEach((seg, idx) => {
-      const s = Math.max(0, seg.start).toFixed(3);
-      const e = Math.min(metadata.duration, seg.end).toFixed(3);
-      filterSteps.push(`[0:v]trim=start=${s}:end=${e},setpts=PTS-STARTPTS[vseg${idx}]`);
+    // 1. Jump-cut trimming & concat
+    if (needsConcat) {
+      const concatInputs: string[] = [];
+      activeKeepSegments.forEach((seg, idx) => {
+        const s = Math.max(0, seg.start).toFixed(3);
+        const e = Math.min(metadata.duration, seg.end).toFixed(3);
+        filterSteps.push(`[0:v]trim=start=${s}:end=${e},setpts=PTS-STARTPTS[vseg${idx}]`);
+        if (metadata.hasAudio) {
+          filterSteps.push(`[0:a]atrim=start=${s}:end=${e},asetpts=PTS-STARTPTS[aseg${idx}]`);
+          concatInputs.push(`[vseg${idx}][aseg${idx}]`);
+        } else {
+          concatInputs.push(`[vseg${idx}]`);
+        }
+      });
+
       if (metadata.hasAudio) {
-        filterSteps.push(`[0:a]atrim=start=${s}:end=${e},asetpts=PTS-STARTPTS[aseg${idx}]`);
-        concatInputs.push(`[vseg${idx}][aseg${idx}]`);
+        filterSteps.push(
+          `${concatInputs.join('')}concat=n=${activeKeepSegments.length}:v=1:a=1[vcut][acut]`
+        );
+        videoLabel = 'vcut';
+        audioLabel = 'acut';
       } else {
-        concatInputs.push(`[vseg${idx}]`);
+        filterSteps.push(`${concatInputs.join('')}concat=n=${activeKeepSegments.length}:v=1:a=0[vcut]`);
+        videoLabel = 'vcut';
       }
+    }
+
+    // 2. Smart reframe (CapCut Blurred Background vs Fill-Crop)
+    if (plan.visualEffect === 'blur-background') {
+      filterSteps.push(`[${videoLabel}]split=2[bg_in][fg_in]`);
+      filterSteps.push(
+        `[bg_in]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=24:4,eq=brightness=-0.08[vbg]`
+      );
+      filterSteps.push(
+        `[fg_in]scale=${width}:${height}:force_original_aspect_ratio=decrease[vfg]`
+      );
+      filterSteps.push(`[vbg][vfg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[vreframed]`);
+      videoLabel = 'vreframed';
+    } else {
+      filterSteps.push(
+        `[${videoLabel}]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,format=yuv420p[vreframed]`
+      );
+      videoLabel = 'vreframed';
+    }
+
+    // 2b. Intro Zoom Punch + Dynamic Punch-In Zooms + Color Grading
+    const styleChain: string[] = [];
+    if (!safeMode) {
+      const effectiveZooms: DynamicZoomCue[] = [...(plan.dynamicZooms ?? [])];
+      if (plan.introEffect === 'zoom-punch' && totalOutputDuration > 0.8) {
+        effectiveZooms.unshift({
+          id: 'intro-punch',
+          start: 0,
+          end: 0.65,
+          intensity: 1.16,
+          reason: 'Zoom punch inicial',
+        });
+      }
+      const zoomFilter = buildDynamicZoomFilter(width, height, effectiveZooms);
+      if (zoomFilter) {
+        styleChain.push(zoomFilter);
+      }
+      styleChain.push(...getColorGradeFilters(plan.colorGrade, plan.sharpen, plan.vignette));
+
+      // Impact micro-flashes synced to dynamic zooms (CapCut beat-flash style)
+      if (plan.impactFlashes && plan.dynamicZooms.length > 0) {
+        const flashCond = plan.dynamicZooms
+          .slice(0, 8)
+          .map((z) => `between(t,${z.start.toFixed(2)},${(z.start + 0.13).toFixed(2)})`)
+          .join('+');
+        if (flashCond) {
+          styleChain.push(`eq=brightness=0.22:enable='${flashCond}'`);
+        }
+      }
+    } else if (plan.colorGrade !== 'original') {
+      styleChain.push(...getColorGradeFilters(plan.colorGrade, false, false));
+    }
+
+    if (styleChain.length > 0) {
+      filterSteps.push(`[${videoLabel}]${styleChain.join(',')}[vbase]`);
+      videoLabel = 'vbase';
+    }
+
+    // 2c. CapCut Signature Visual Effects (Glow, Glitch RGB, Retro VHS, Cinema Bars)
+    if (!safeMode && plan.visualEffect && plan.visualEffect !== 'none' && plan.visualEffect !== 'blur-background') {
+      if (plan.visualEffect === 'glow-dreamy') {
+        filterSteps.push(`[${videoLabel}]split=2[gl_orig][gl_blur]`);
+        filterSteps.push(`[gl_blur]gblur=sigma=14[gl_soft]`);
+        filterSteps.push(`[gl_orig][gl_soft]blend=all_mode=screen:all_opacity=0.26[vfx]`);
+        videoLabel = 'vfx';
+      } else if (plan.visualEffect === 'retro-vhs') {
+        filterSteps.push(
+          `[${videoLabel}]format=rgba,rgbashift=rh=-3:bh=3,format=yuv420p,noise=alls=7:allf=t,eq=contrast=1.08:saturation=0.92[vfx]`
+        );
+        videoLabel = 'vfx';
+      } else if (plan.visualEffect === 'glitch-rgb') {
+        filterSteps.push(
+          `[${videoLabel}]format=rgba,rgbashift=rh=-9:bh=9:rv=2:bv=-2:enable='lt(mod(t,3.2),0.16)',format=yuv420p[vfx]`
+        );
+        videoLabel = 'vfx';
+      } else if (plan.visualEffect === 'cinema-bars') {
+        const barSize = Math.round(height * 0.085);
+        filterSteps.push(
+          `[${videoLabel}]drawbox=x=0:y=0:w=iw:h=${barSize}:c=black:t=fill,drawbox=x=0:y=ih-${barSize}:w=iw:h=${barSize}:c=black:t=fill[vfx]`
+        );
+        videoLabel = 'vfx';
+      }
+    }
+
+    // 3. B-Roll Product Images (overlaid BEFORE subtitles/Hook/CTA so captions stay crisp on top)
+    validBrolls.forEach(({ cue, inputIdx }, idx) => {
+      const s = Math.max(0, cue.start).toFixed(2);
+      const e = Math.min(totalOutputDuration, cue.end).toFixed(2);
+      const dur = Math.max(0.3, Number(e) - Number(s)).toFixed(2);
+      const outLabel = `vbroll${idx}`;
+      if (cue.layout === 'pip-top') {
+        const pipW = Math.round((width * 0.58) / 2) * 2;
+        const pipH = Math.round((height * 0.28) / 2) * 2;
+        const pipY = Math.round(height * 0.19);
+        filterSteps.push(
+          `[${inputIdx}:v]scale=${pipW}:${pipH}:force_original_aspect_ratio=decrease,pad=${pipW}:${pipH}:(ow-iw)/2:(oh-ih)/2:color=black@0.65[bimg${idx}]`
+        );
+        filterSteps.push(
+          `[${videoLabel}][bimg${idx}]overlay=x=(W-w)/2:y=${pipY}:enable='between(t,${s},${e})':shortest=1[${outLabel}]`
+        );
+      } else if (safeMode) {
+        filterSteps.push(
+          `[${inputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}[bimg${idx}]`
+        );
+        filterSteps.push(
+          `[${videoLabel}][bimg${idx}]overlay=x=0:y=0:enable='between(t,${s},${e})':shortest=1[${outLabel}]`
+        );
+      } else {
+        const zoomExpr = `1+0.08*min(1,max(0,(t-${s})/${dur}))`;
+        filterSteps.push(
+          `[${inputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},scale=w='max(${width},trunc(${width}*(${zoomExpr})/2)*2)':h='max(${height},trunc(${height}*(${zoomExpr})/2)*2)':eval=frame,crop=${width}:${height}:'max(0,(iw-${width})/2)':'max(0,(ih-${height})/2)'[bimg${idx}]`
+        );
+        filterSteps.push(
+          `[${videoLabel}][bimg${idx}]overlay=x=0:y=0:enable='between(t,${s},${e})':shortest=1[${outLabel}]`
+        );
+      }
+      videoLabel = outLabel;
     });
 
-    if (metadata.hasAudio) {
+    // 4. Burn ASS marketing overlays using bare relative filename (cwd = tmpDir)
+    filterSteps.push(`[${videoLabel}]ass=${assFileName}[vsub]`);
+    videoLabel = 'vsub';
+
+    // 5. Brand Logo Watermark Overlay
+    if (hasBrandLogo && logoInputIdx >= 0) {
+      const logoW = Math.max(48, Math.round((width * Math.max(8, Math.min(35, plan.brandLogoScale || 16))) / 100));
+      const alpha = Math.max(0.2, Math.min(1, plan.brandLogoOpacity || 0.9)).toFixed(2);
+      const { x, y } = getLogoOverlayCoords(plan.brandLogoCorner || 'top-right');
       filterSteps.push(
-        `${concatInputs.join('')}concat=n=${activeKeepSegments.length}:v=1:a=1[vcut][acut]`
+        `[${logoInputIdx}:v]scale=${logoW}:-1,format=rgba,colorchannelmixer=aa=${alpha}[brandlogo]`
       );
-      videoLabel = 'vcut';
-      audioLabel = 'acut';
-    } else {
-      filterSteps.push(`${concatInputs.join('')}concat=n=${activeKeepSegments.length}:v=1:a=0[vcut]`);
-      videoLabel = 'vcut';
+      filterSteps.push(`[${videoLabel}][brandlogo]overlay=x=${x}:y=${y}[vlogo]`);
+      videoLabel = 'vlogo';
     }
-  }
 
-  // 2. Smart reframe, dynamic punch-in zooms, color grading
-  const baseVideoChain: string[] = [
-    `scale=${width}:${height}:force_original_aspect_ratio=increase`,
-    `crop=${width}:${height}`,
-    'setsar=1',
-  ];
-
-  const zoomFilter = buildDynamicZoomFilter(width, height, plan.dynamicZooms);
-  if (zoomFilter) {
-    baseVideoChain.push(zoomFilter);
-  }
-  baseVideoChain.push(...getColorGradeFilters(plan.colorGrade, plan.sharpen, plan.vignette));
-
-  filterSteps.push(`[${videoLabel}]${baseVideoChain.join(',')}[vbase]`);
-  videoLabel = 'vbase';
-
-  // 3. B-Roll Product Images (overlaid BEFORE subtitles/Hook/CTA so captions stay crisp on top)
-  validBrolls.forEach(({ cue, inputIdx }, idx) => {
-    const s = Math.max(0, cue.start).toFixed(2);
-    const e = Math.min(totalOutputDuration, cue.end).toFixed(2);
-    const dur = Math.max(0.3, Number(e) - Number(s)).toFixed(2);
-    const outLabel = `vbroll${idx}`;
-    if (cue.layout === 'pip-top') {
-      const pipW = Math.round((width * 0.58) / 2) * 2;
-      const pipH = Math.round((height * 0.28) / 2) * 2;
-      const pipY = Math.round(height * 0.19);
+    // 6. Animated retention progress bar across top edge
+    if (plan.progressBar && totalOutputDuration > 0.5) {
+      const hexClean = (plan.progressBarColor || '#6366F1').replace('#', '');
+      const barH = plan.aspectRatio === '9:16' ? 12 : 10;
       filterSteps.push(
-        `[${inputIdx}:v]scale=${pipW}:${pipH}:force_original_aspect_ratio=decrease,pad=${pipW}:${pipH}:(ow-iw)/2:(oh-ih)/2:color=black@0.65[bimg${idx}]`
+        `color=c=0x${hexClean}:s=${width}x${barH}:r=${Math.round(metadata.fps || 30)}[pbar]`
       );
       filterSteps.push(
-        `[${videoLabel}][bimg${idx}]overlay=x=(W-w)/2:y=${pipY}:enable='between(t,${s},${e})':shortest=1[${outLabel}]`
+        `[${videoLabel}][pbar]overlay=x='min(0,-${width}+(t/${totalOutputDuration.toFixed(2)})*${width})':y=0:shortest=1[vpbar]`
       );
-    } else {
-      // Fullscreen B-Roll with gentle Ken Burns zoom-in
-      const zoomExpr = `1+0.08*min(1,max(0,(t-${s})/${dur}))`;
-      filterSteps.push(
-        `[${inputIdx}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},scale=w='trunc(${width}*(${zoomExpr})/2)*2':h='trunc(${height}*(${zoomExpr})/2)*2':eval=frame,crop=${width}:${height}:'(iw-${width})/2':'(ih-${height})/2'[bimg${idx}]`
-      );
-      filterSteps.push(
-        `[${videoLabel}][bimg${idx}]overlay=x=0:y=0:enable='between(t,${s},${e})':shortest=1[${outLabel}]`
-      );
+      videoLabel = 'vpbar';
     }
-    videoLabel = outLabel;
-  });
 
-  // 4. Burn ASS marketing overlays (Hook + Dynamic Subtitles + CTA)
-  filterSteps.push(`[${videoLabel}]ass='${escapePathForFfmpegFilter(assPath)}'[vsub]`);
-  videoLabel = 'vsub';
+    // 6b. CapCut Intro / Outro Transitions (Flash White / Fade In / Outro Fade)
+    const transFilters: string[] = [];
+    if (plan.introEffect === 'flash-white' && totalOutputDuration > 0.5) {
+      transFilters.push('fade=t=in:st=0:d=0.28:color=white');
+    } else if (plan.introEffect === 'fade-in' && totalOutputDuration > 0.6) {
+      transFilters.push('fade=t=in:st=0:d=0.45:color=black');
+    }
+    if (plan.outroFade && totalOutputDuration > 1.2) {
+      transFilters.push(`fade=t=out:st=${Math.max(0.2, totalOutputDuration - 0.45).toFixed(2)}:d=0.45:color=black`);
+    }
+    if (transFilters.length > 0) {
+      filterSteps.push(`[${videoLabel}]${transFilters.join(',')}[vfinal]`);
+      videoLabel = 'vfinal';
+    }
 
-  // 5. Brand Logo Watermark Overlay
-  if (hasBrandLogo && logoInputIdx >= 0) {
-    const logoW = Math.max(48, Math.round((width * Math.max(8, Math.min(35, plan.brandLogoScale || 16))) / 100));
-    const alpha = Math.max(0.2, Math.min(1, plan.brandLogoOpacity || 0.9)).toFixed(2);
-    const { x, y } = getLogoOverlayCoords(plan.brandLogoCorner || 'top-right');
-    filterSteps.push(
-      `[${logoInputIdx}:v]scale=${logoW}:-1,format=rgba,colorchannelmixer=aa=${alpha}[brandlogo]`
-    );
-    filterSteps.push(`[${videoLabel}][brandlogo]overlay=x=${x}:y=${y}[vlogo]`);
-    videoLabel = 'vlogo';
-  }
+    // 7. Standardize voice audio + optional Studio Mastering
+    if (metadata.hasAudio && audioLabel) {
+      if (plan.studioAudioEnhance && !safeMode) {
+        filterSteps.push(
+          `[${audioLabel}]aformat=sample_rates=48000:channel_layouts=stereo,highpass=f=85,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=15:release=180,loudnorm=I=-14:TP=-1.5:LRA=9[astudio]`
+        );
+        audioLabel = 'astudio';
+      } else {
+        filterSteps.push(
+          `[${audioLabel}]aformat=sample_rates=48000:channel_layouts=stereo[astd]`
+        );
+        audioLabel = 'astd';
+      }
+    }
 
-  // 6. Animated retention progress bar across top edge
-  if (plan.progressBar && totalOutputDuration > 0.5) {
-    const hexClean = (plan.progressBarColor || '#6366F1').replace('#', '');
-    const barH = plan.aspectRatio === '9:16' ? 12 : 10;
-    filterSteps.push(
-      `color=c=0x${hexClean}:s=${width}x${barH}:r=${Math.round(metadata.fps || 30)}[pbar]`
-    );
-    filterSteps.push(
-      `[${videoLabel}][pbar]overlay=x='min(0,-${width}+(t/${totalOutputDuration.toFixed(2)})*${width})':y=0:shortest=1[vfinal]`
-    );
-    videoLabel = 'vfinal';
-  }
-
-  // 7. Studio Voice Audio Mastering (Noise Reduction + Voice Compressor + -14 LUFS Loudness)
-  if (metadata.hasAudio && audioLabel && plan.studioAudioEnhance) {
-    filterSteps.push(
-      `[${audioLabel}]highpass=f=85,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=15:release=180,loudnorm=I=-14:TP=-1.5:LRA=9[astudio]`
-    );
-    audioLabel = 'astudio';
-  }
-
-  // 8. Background music with auto-ducking
-  if (hasMusic && musicInputIdx >= 0 && metadata.hasAudio && audioLabel) {
-    const vol = Math.max(0.04, Math.min(0.6, plan.bgMusicVolume || 0.16)).toFixed(2);
-    if (plan.autoDucking) {
-      filterSteps.push(`[${audioLabel}]asplit=2[voice_main][voice_sc]`);
-      filterSteps.push(`[${musicInputIdx}:a]volume=${vol}[music_raw]`);
+    // 8. Background music with auto-ducking
+    if (hasMusic && musicInputIdx >= 0 && metadata.hasAudio && audioLabel) {
+      const vol = Math.max(0.04, Math.min(0.6, plan.bgMusicVolume || 0.16)).toFixed(2);
+      if (plan.autoDucking && !safeMode) {
+        filterSteps.push(`[${audioLabel}]asplit=2[voice_main][voice_sc]`);
+        filterSteps.push(
+          `[${musicInputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${vol}[music_raw]`
+        );
+        filterSteps.push(
+          `[music_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=6:attack=25:release=320[music_duck]`
+        );
+        filterSteps.push(`[voice_main][music_duck]amix=inputs=2:duration=first:normalize=0[afinal]`);
+        audioLabel = 'afinal';
+      } else {
+        filterSteps.push(
+          `[${musicInputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${vol}[music_raw]`
+        );
+        filterSteps.push(`[${audioLabel}][music_raw]amix=inputs=2:duration=first:normalize=0[afinal]`);
+        audioLabel = 'afinal';
+      }
+    } else if (hasMusic && musicInputIdx >= 0 && !metadata.hasAudio) {
+      const vol = Math.max(0.1, Math.min(0.8, plan.bgMusicVolume || 0.3)).toFixed(2);
       filterSteps.push(
-        `[music_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=6:attack=25:release=320[music_duck]`
+        `[${musicInputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=${vol},atrim=0:${totalOutputDuration.toFixed(2)}[afinal]`
       );
-      filterSteps.push(`[voice_main][music_duck]amix=inputs=2:duration=first:normalize=0[afinal]`);
-      audioLabel = 'afinal';
-    } else {
-      filterSteps.push(`[${musicInputIdx}:a]volume=${vol}[music_raw]`);
-      filterSteps.push(`[${audioLabel}][music_raw]amix=inputs=2:duration=first:normalize=0[afinal]`);
       audioLabel = 'afinal';
     }
-  } else if (hasMusic && musicInputIdx >= 0 && !metadata.hasAudio) {
-    const vol = Math.max(0.1, Math.min(0.8, plan.bgMusicVolume || 0.3)).toFixed(2);
-    filterSteps.push(`[${musicInputIdx}:a]volume=${vol},atrim=0:${totalOutputDuration.toFixed(2)}[afinal]`);
-    audioLabel = 'afinal';
-  }
 
-  const filterComplex = filterSteps.join(';');
+    return {
+      filterComplex: filterSteps.join(';\n'),
+      videoLabel,
+      audioLabel,
+    };
+  };
 
-  const runEncodeAttempt = (encoder: 'h264_nvenc' | 'libx264'): Promise<{ ok: boolean; error?: string }> =>
+  const runEncodeAttempt = (
+    encoder: 'h264_nvenc' | 'libx264',
+    safeMode: boolean
+  ): Promise<{ ok: boolean; error?: string }> =>
     new Promise((resolve) => {
-      const args: string[] = ['-y', '-hide_banner', '-i', sourcePath, ...extraInputArgs];
-      args.push('-filter_complex', filterComplex, '-map', `[${videoLabel}]`);
+      const { filterComplex, videoLabel, audioLabel } = buildFilterGraph(safeMode);
+      fs.writeFileSync(filterScriptPath, filterComplex, 'utf-8');
+
+      const args: string[] = ['-y', '-hide_banner', '-i', path.resolve(sourcePath), ...extraInputArgs];
+      args.push('-filter_complex_script', filterScriptName, '-map', `[${videoLabel}]`);
       if (audioLabel) {
-        args.push('-map', `[${audioLabel}]`, '-c:a', 'aac', '-b:a', '192k');
+        const audioMap = audioLabel.includes(':') ? audioLabel : `[${audioLabel}]`;
+        args.push('-map', audioMap, '-c:a', 'aac', '-b:a', '192k');
       } else {
         args.push('-an');
       }
@@ -1378,15 +1574,15 @@ export async function renderMarketingVideo(params: {
         args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p');
       }
 
-      args.push('-movflags', '+faststart', outputPath);
+      args.push('-movflags', '+faststart', path.resolve(outputPath));
 
-      const proc = spawn(ffmpegPath, args);
+      const proc = spawn(ffmpegPath, args, { cwd: tmpDir });
       activeRenderProcess = proc;
 
       let errTail = '';
       proc.stderr.on('data', (chunk) => {
         const text = chunk.toString();
-        errTail = (errTail + text).slice(-2500);
+        errTail = (errTail + text).slice(-4000);
 
         const timeMatch = text.match(/time=(\d+:\d+:\d+\.\d+)/);
         const fpsMatch = text.match(/fps=\s*([0-9.]+)/);
@@ -1399,7 +1595,12 @@ export async function renderMarketingVideo(params: {
             percent: pct,
             fps: fpsMatch ? Number.parseFloat(fpsMatch[1]) : undefined,
             speed: speedMatch ? speedMatch[1] : undefined,
-            encoder: encoder === 'h264_nvenc' ? 'NVIDIA NVENC' : 'CPU libx264',
+            encoder:
+              encoder === 'h264_nvenc'
+                ? 'NVIDIA NVENC'
+                : safeMode
+                  ? 'CPU libx264 (Modo Seguro)'
+                  : 'CPU libx264',
           });
         }
       });
@@ -1411,12 +1612,7 @@ export async function renderMarketingVideo(params: {
         } else if (code === 0 && fs.existsSync(outputPath)) {
           resolve({ ok: true });
         } else {
-          const lastLine =
-            errTail
-              .split(/\r?\n/)
-              .reverse()
-              .find((l) => l.trim().length > 0) ?? `FFmpeg finalizó con código ${code}`;
-          resolve({ ok: false, error: lastLine });
+          resolve({ ok: false, error: extractMeaningfulFfmpegError(errTail, code) });
         }
       });
 
@@ -1428,8 +1624,9 @@ export async function renderMarketingVideo(params: {
 
   try {
     let encoderUsed: 'h264_nvenc' | 'libx264' = hw.activeVideoEncoder;
-    let res = await runEncodeAttempt(encoderUsed);
+    let res = await runEncodeAttempt(encoderUsed, false);
 
+    // Fallback 1: NVENC -> CPU libx264 (full effects)
     if (!res.ok && !renderCancelled && encoderUsed === 'h264_nvenc') {
       encoderUsed = 'libx264';
       onProgress({
@@ -1437,7 +1634,18 @@ export async function renderMarketingVideo(params: {
         percent: 8,
         encoder: 'CPU libx264 (Respaldo)',
       });
-      res = await runEncodeAttempt('libx264');
+      res = await runEncodeAttempt('libx264', false);
+    }
+
+    // Fallback 2: Safe-mode compatible filtergraph (if an unusual phone video triggers an advanced filter issue)
+    if (!res.ok && !renderCancelled) {
+      encoderUsed = 'libx264';
+      onProgress({
+        stage: 'rendering',
+        percent: 10,
+        encoder: 'CPU libx264 (Modo Seguro)',
+      });
+      res = await runEncodeAttempt('libx264', true);
     }
 
     if (renderCancelled) {
@@ -1478,11 +1686,13 @@ export async function renderMarketingVideo(params: {
       encoder: encoderUsed === 'h264_nvenc' ? 'NVIDIA NVENC' : 'CPU libx264',
     };
   } finally {
-    if (fs.existsSync(assPath)) {
-      try {
-        fs.unlinkSync(assPath);
-      } catch {
-        // Ignore cleanup failure
+    for (const tmpFile of [assPath, filterScriptPath]) {
+      if (fs.existsSync(tmpFile)) {
+        try {
+          fs.unlinkSync(tmpFile);
+        } catch {
+          // Ignore cleanup failure
+        }
       }
     }
   }

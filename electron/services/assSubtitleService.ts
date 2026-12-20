@@ -90,13 +90,79 @@ function styleCaptionLineWithHighlights(
           const escaped = escapeAssText(word);
           const norm = normalizeWord(word);
           if (norm && highlightSet.has(norm)) {
-            return `{\\c${highlightAss}\\fscx108\\fscy108}${escaped}{\\c${primaryAss}\\fscx100\\fscy100}`;
+            return `{\\c${highlightAss}\\fscx110\\fscy110}${escaped}{\\c${primaryAss}\\fscx100\\fscy100}`;
           }
           return escaped;
         })
         .join(' ')
     )
     .join('\\N');
+}
+
+/**
+ * Generates CapCut-style word-by-word active karaoke highlight events:
+ * each word lights up in highlight color + scales slightly as it is spoken.
+ */
+function buildKaraokeDialogueEvents(
+  caption: StyledCaption,
+  primaryAss: string,
+  highlightAss: string,
+  uppercase: boolean,
+  maxCharsPerLine: number,
+  centerX: number,
+  subPosY: number
+): string[] {
+  const raw = uppercase ? caption.text.toUpperCase() : caption.text;
+  const wrappedLines = wrapTextForAss(raw, maxCharsPerLine);
+  const flatWords = wrappedLines.flatMap((line, lineIdx) =>
+    line
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word, wIdx) => ({ word, lineIdx, wIdx }))
+  );
+
+  if (flatWords.length <= 1) {
+    const body = escapeAssText(raw);
+    return [
+      `Dialogue: 1,${formatAssTime(caption.start)},${formatAssTime(caption.end)},Subtitle,,0,0,0,,{\\pos(${centerX},${subPosY})\\fscx88\\fscy88\\t(0,100,\\fscx106\\fscy106)\\t(100,180,\\fscx100\\fscy100)\\c${highlightAss}}${body}`,
+    ];
+  }
+
+  const totalDur = Math.max(0.25, caption.end - caption.start);
+  const stepDur = totalDur / flatWords.length;
+  const events: string[] = [];
+
+  for (let activeIdx = 0; activeIdx < flatWords.length; activeIdx++) {
+    const segStart = caption.start + activeIdx * stepDur;
+    const segEnd = activeIdx === flatWords.length - 1 ? caption.end : caption.start + (activeIdx + 1) * stepDur;
+
+    let globalWordCursor = 0;
+    const styledLines = wrappedLines.map((line) =>
+      line
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((word) => {
+          const isCurrent = globalWordCursor === activeIdx;
+          globalWordCursor++;
+          const escaped = escapeAssText(word);
+          if (isCurrent) {
+            return `{\\c${highlightAss}\\fscx114\\fscy114}${escaped}{\\c${primaryAss}\\fscx100\\fscy100}`;
+          }
+          return escaped;
+        })
+        .join(' ')
+    );
+
+    const introBounce =
+      activeIdx === 0
+        ? `\\fscx90\\fscy90\\t(0,90,\\fscx104\\fscy104)\\t(90,150,\\fscx100\\fscy100)`
+        : '';
+    events.push(
+      `Dialogue: 1,${formatAssTime(segStart)},${formatAssTime(segEnd)},Subtitle,,0,0,0,,{\\pos(${centerX},${subPosY})${introBounce}}${styledLines.join('\\N')}`
+    );
+  }
+
+  return events;
 }
 
 export function getResolutionForAspect(aspect: MarketingEditPlan['aspectRatio']): {
@@ -109,9 +175,9 @@ export function getResolutionForAspect(aspect: MarketingEditPlan['aspectRatio'])
 }
 
 /**
- * Generates an ASS subtitle + marketing overlay script containing:
+ * Generates an ASS subtitle + CapCut marketing overlay script containing:
  * - Animated Hook top banner (first N seconds)
- * - Stylized dynamic marketing subtitles with keyword color highlighting and pop-in motion
+ * - Stylized dynamic marketing subtitles (Karaoke word-by-word, Pop bounce, Slide-Up, or Fade)
  * - Animated CTA closing banner (final N seconds)
  */
 export function generateMarketingAssScript(
@@ -120,6 +186,7 @@ export function generateMarketingAssScript(
   totalOutputDuration: number
 ): string {
   const { width, height } = getResolutionForAspect(plan.aspectRatio);
+  const centerX = Math.round(width / 2);
   const primaryAss = hexToAssColor(plan.subtitlePrimaryColor || '#FFFFFF');
   const highlightAss = hexToAssColor(plan.subtitleHighlightColor || '#FACC15');
   const accentAss = hexToAssColor(plan.progressBarColor || '#6366F1');
@@ -127,6 +194,7 @@ export function generateMarketingAssScript(
   const isBoxStyle = plan.subtitleStyle === 'bold-box';
   const isHormozi = plan.subtitleStyle === 'hormozi';
   const isUppercase = isHormozi || plan.subtitleStyle === 'neon-cyan' || isBoxStyle;
+  const animMode = plan.subtitleAnimation || 'karaoke';
 
   const fontName = process.platform === 'win32' ? 'Arial' : 'DejaVu Sans';
   const fontSize = Math.max(30, Math.min(96, plan.subtitleFontSize || 62));
@@ -135,7 +203,6 @@ export function generateMarketingAssScript(
   const borderStyle = isBoxStyle ? 3 : 1;
   const backColor = isBoxStyle ? '&H300A0C14' : '&H64000000';
 
-  // Position Y in pixels from top
   const subPosY = Math.round((Math.max(15, Math.min(92, plan.subtitlePositionY || 74)) / 100) * height);
   const hookPosY = Math.round(height * (plan.aspectRatio === '9:16' ? 0.16 : 0.14));
   const ctaPosY = Math.round(height * (plan.aspectRatio === '9:16' ? 0.87 : 0.86));
@@ -145,7 +212,7 @@ export function generateMarketingAssScript(
   const ctaFontSize = Math.round(plan.aspectRatio === '16:9' ? 46 : 44);
 
   const header = `[Script Info]
-Title: NovaAI Studio Marketing Overlay
+Title: NovaAI Studio CapCut Marketing Overlay
 ScriptType: v4.00+
 PlayResX: ${width}
 PlayResY: ${height}
@@ -163,22 +230,41 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
 
   const events: string[] = [];
 
-  // 1. Hook Top Banner (first N seconds)
+  // 1. Hook Top Banner
   if (plan.hookText && plan.hookText.trim()) {
     const hookDur = Math.min(totalOutputDuration, Math.max(1.5, plan.hookDurationSec || 3.5));
-    const hookWrapped = wrapTextForAss(plan.hookText.trim().toUpperCase(), plan.aspectRatio === '16:9' ? 36 : 22)
+    const hookWrapped = wrapTextForAss(
+      plan.hookText.trim().toUpperCase(),
+      plan.aspectRatio === '16:9' ? 36 : 22
+    )
       .map(escapeAssText)
       .join('\\N');
-    const anim = `{\\pos(${Math.round(width / 2)},${hookPosY})\\fad(180,260)\\fscx85\\fscy85\\t(0,220,\\fscx103\\fscy103)\\t(220,340,\\fscx100\\fscy100)}`;
+    const anim = `{\\pos(${centerX},${hookPosY})\\fad(180,260)\\fscx84\\fscy84\\t(0,200,\\fscx105\\fscy105)\\t(200,320,\\fscx100\\fscy100)}`;
     events.push(
       `Dialogue: 2,${formatAssTime(0.08)},${formatAssTime(hookDur)},HookBanner,,0,0,0,,${anim}${hookWrapped}`
     );
   }
 
-  // 2. Dynamic Marketing Subtitles with pop-in and keyword color highlights
+  // 2. CapCut-Style Dynamic Subtitles
   for (const cap of mappedCaptions) {
     if (!cap.text || !cap.text.trim()) continue;
     if (cap.end <= cap.start) continue;
+
+    if (animMode === 'karaoke') {
+      events.push(
+        ...buildKaraokeDialogueEvents(
+          cap,
+          primaryAss,
+          highlightAss,
+          isUppercase,
+          maxCharsPerLine,
+          centerX,
+          subPosY
+        )
+      );
+      continue;
+    }
+
     const body = styleCaptionLineWithHighlights(
       cap,
       primaryAss,
@@ -186,11 +272,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
       isUppercase,
       maxCharsPerLine
     );
-    const popTag = isHormozi
-      ? `{\\pos(${Math.round(width / 2)},${subPosY})\\fscx88\\fscy88\\t(0,110,\\fscx104\\fscy104)\\t(110,190,\\fscx100\\fscy100)}`
-      : `{\\pos(${Math.round(width / 2)},${subPosY})\\fad(90,90)}`;
+
+    let motionTag = `{\\pos(${centerX},${subPosY})\\fad(90,90)}`;
+    if (animMode === 'pop') {
+      motionTag = `{\\pos(${centerX},${subPosY})\\fscx85\\fscy85\\t(0,100,\\fscx108\\fscy108)\\t(100,180,\\fscx100\\fscy100)}`;
+    } else if (animMode === 'slide-up') {
+      motionTag = `{\\move(${centerX},${subPosY + 46},${centerX},${subPosY},0,180)\\fad(120,80)}`;
+    }
+
     events.push(
-      `Dialogue: 1,${formatAssTime(cap.start)},${formatAssTime(cap.end)},Subtitle,,0,0,0,,${popTag}${body}`
+      `Dialogue: 1,${formatAssTime(cap.start)},${formatAssTime(cap.end)},Subtitle,,0,0,0,,${motionTag}${body}`
     );
   }
 
@@ -198,10 +289,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`
   if (plan.ctaText && plan.ctaText.trim() && totalOutputDuration > 2.5) {
     const ctaDur = Math.min(totalOutputDuration * 0.45, Math.max(2.0, plan.ctaDurationSec || 4.0));
     const ctaStart = Math.max(0.5, totalOutputDuration - ctaDur);
-    const ctaWrapped = wrapTextForAss(plan.ctaText.trim().toUpperCase(), plan.aspectRatio === '16:9' ? 38 : 24)
+    const ctaWrapped = wrapTextForAss(
+      plan.ctaText.trim().toUpperCase(),
+      plan.aspectRatio === '16:9' ? 38 : 24
+    )
       .map(escapeAssText)
       .join('\\N');
-    const ctaAnim = `{\\pos(${Math.round(width / 2)},${ctaPosY})\\fad(200,250)\\fscx90\\fscy90\\t(0,200,\\fscx102\\fscy102)\\t(200,320,\\fscx100\\fscy100)}`;
+    const ctaAnim = `{\\pos(${centerX},${ctaPosY})\\fad(200,250)\\fscx88\\fscy88\\t(0,200,\\fscx104\\fscy104)\\t(200,320,\\fscx100\\fscy100)}`;
     events.push(
       `Dialogue: 3,${formatAssTime(ctaStart)},${formatAssTime(totalOutputDuration)},CtaCard,,0,0,0,,${ctaAnim}${ctaWrapped}`
     );
