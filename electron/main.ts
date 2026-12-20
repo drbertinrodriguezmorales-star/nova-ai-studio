@@ -442,41 +442,57 @@ function registerIpcHandlers(): void {
   ipcMain.handle('video:cancel-render', () => cancelActiveRender());
 }
 
-app.whenReady().then(async () => {
-  registerNovaMediaProtocol();
-  registerIpcHandlers();
+const gotSingleInstanceLock =
+  process.env.NOVAAI_SMOKE_TEST === '1' ? true : app.requestSingleInstanceLock();
 
-  const hw = await detectHardwareProfile(true);
-  console.log(
-    `[NovaAI Studio v${app.getVersion()}] GPU: ${hw.gpu.name} (${hw.gpu.vramTotalMB} MB) | Encoder: ${hw.activeVideoEncoder} | RAM: ${hw.totalRamGB} GB`
-  );
-
-  mainWindow = createMainWindow();
-
-  if (process.env.NOVAAI_SMOKE_TEST === '1' && mainWindow) {
-    const errors: string[] = [];
-    mainWindow.webContents.on('console-message', (_e, level, msg) => {
-      if (level >= 2) errors.push(msg);
-    });
-    mainWindow.webContents.once('did-finish-load', () => {
-      setTimeout(() => {
-        if (errors.length > 0) {
-          console.error('[NovaAI Studio] Renderer errors:', errors.join(' | '));
-          process.exitCode = 1;
-        } else {
-          console.log('[NovaAI Studio] SMOKE_TEST_OK');
-        }
-        app.quit();
-      }, 1500);
-    });
-  }
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createMainWindow();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
     }
   });
-});
+
+  app.whenReady().then(() => {
+    registerNovaMediaProtocol();
+    registerIpcHandlers();
+
+    // Open main window immediately (do not block startup waiting for GPU/NVENC probes)
+    mainWindow = createMainWindow();
+
+    void detectHardwareProfile(true).then((hw) => {
+      console.log(
+        `[NovaAI Studio v${app.getVersion()}] GPU: ${hw.gpu.name} (${hw.gpu.vramTotalMB} MB) | Encoder: ${hw.activeVideoEncoder} | RAM: ${hw.totalRamGB} GB`
+      );
+    });
+
+    if (process.env.NOVAAI_SMOKE_TEST === '1' && mainWindow) {
+      const errors: string[] = [];
+      mainWindow.webContents.on('console-message', (_e, level, msg) => {
+        if (level >= 2) errors.push(msg);
+      });
+      mainWindow.webContents.once('did-finish-load', () => {
+        setTimeout(() => {
+          if (errors.length > 0) {
+            console.error('[NovaAI Studio] Renderer errors:', errors.join(' | '));
+            process.exitCode = 1;
+          } else {
+            console.log('[NovaAI Studio] SMOKE_TEST_OK');
+          }
+          app.quit();
+        }, 1500);
+      });
+    }
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        mainWindow = createMainWindow();
+      }
+    });
+  });
+}
 
 app.on('before-quit', () => {
   cancelActiveRender();

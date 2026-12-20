@@ -1,6 +1,6 @@
 {
   "name": "nova-ai-studio",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "NovaAI Studio — Estudio de IA 100% Offline para Windows con NVIDIA GPU: Director de Video Marketing IA, Chat Local, Documentos RAG y Asistente de Código",
   "author": "NovaAI Studio",
   "main": "dist-electron/electron/main.js",
@@ -9,7 +9,7 @@
     "build:electron": "tsc -p tsconfig.electron.json && node -e \"const fs=require('fs');fs.mkdirSync('dist-electron/electron/workers',{recursive:true});fs.copyFileSync('electron/workers/whisperWorker.mjs','dist-electron/electron/workers/whisperWorker.mjs');\"",
     "build:renderer": "vite build",
     "build": "npm run build:renderer && npm run build:electron",
-    "build:win": "npm run build && electron-builder --win nsis portable",
+    "build:win": "npm run build && electron-builder --win nsis zip",
     "build:linux": "npm run build && electron-builder --linux AppImage",
     "dev": "concurrently -k \"npm:dev:renderer\" \"wait-on http://localhost:5173 && npm run build:electron && electron .\"",
     "start": "npm run build && electron .",

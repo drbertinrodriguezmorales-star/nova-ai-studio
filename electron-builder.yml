@@ -1,6 +1,7 @@
 appId: com.novaai.studio
 productName: NovaAI Studio
 copyright: Copyright © 2026 NovaAI Studio
+compression: normal
 directories:
   output: release
   buildResources: build
@@ -11,13 +12,23 @@ files:
   - build/icon.png
   - build/icon.ico
   - package.json
+  - "!**/node_modules/onnxruntime-node/bin/napi-v3/linux/**"
+  - "!**/node_modules/onnxruntime-node/bin/napi-v3/darwin/**"
+  - "!**/node_modules/onnxruntime-node/bin/napi-v3/win32/arm64/**"
+  - "!**/node_modules/onnxruntime-web/**"
+  - "!**/node_modules/ffprobe-static/bin/linux/**"
+  - "!**/node_modules/ffprobe-static/bin/darwin/**"
+  - "!**/node_modules/ffprobe-static/bin/win32/ia32/**"
+  - "!**/node_modules/sharp/**"
+  - "!**/node_modules/@img/**"
+  - "!**/node_modules/@huggingface/transformers/dist/*.wasm"
+  - "!**/node_modules/pdf-parse/test/**"
 
 asarUnpack:
   - "**/node_modules/ffmpeg-static/**"
-  - "**/node_modules/ffprobe-static/**"
-  - "**/node_modules/onnxruntime-node/**"
+  - "**/node_modules/ffprobe-static/bin/win32/x64/**"
+  - "**/node_modules/onnxruntime-node/bin/napi-v3/win32/x64/**"
   - "**/node_modules/@huggingface/transformers/**"
-  - "**/node_modules/sharp/**"
 
 win:
   icon: build/icon.ico
@@ -25,20 +36,22 @@ win:
     - target: nsis
       arch:
         - x64
-    - target: portable
+    - target: zip
       arch:
         - x64
 
 nsis:
   oneClick: false
+  perMachine: false
   allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: NovaAI Studio
   artifactName: NovaAI-Studio-Setup-${version}.exe
 
-portable:
-  artifactName: NovaAI-Studio-Portable-${version}.exe
+zip:
+  artifactName: NovaAI-Studio-${version}-Windows-Portable.zip
 
 linux:
   icon: build/icon.png

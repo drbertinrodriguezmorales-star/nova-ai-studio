@@ -28,8 +28,8 @@ jobs:
       - name: Typecheck and build application
         run: npm run typecheck && npm run build
 
-      - name: Package Windows NSIS Installer and Portable EXE
-        run: npx electron-builder --win nsis portable --publish never
+      - name: Package slim Windows NSIS Installer and Portable ZIP
+        run: npx electron-builder --win nsis zip --publish never
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -37,7 +37,7 @@ jobs:
           name: NovaAI-Studio-Windows-x64
           path: |
             release/NovaAI-Studio-Setup-*.exe
-            release/NovaAI-Studio-Portable-*.exe
+            release/NovaAI-Studio-*-Windows-Portable.zip
 
       - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -45,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $files = Get-ChildItem -Path release -Include "NovaAI-Studio-Setup-*.exe","NovaAI-Studio-Portable-*.exe" -Recurse | ForEach-Object { $_.FullName }
+          $files = Get-ChildItem -Path release -Include "NovaAI-Studio-Setup-*.exe","NovaAI-Studio-*-Windows-Portable.zip" -Recurse | ForEach-Object { $_.FullName }
           gh release create $tag @files `
             --title "NovaAI Studio $tag (Windows x64)" `
-            --notes "Instalador nativo (.exe) y versión portable para Windows x64 de NovaAI Studio: IA 100% Offline con soporte NVIDIA CUDA/NVENC, Director de Video Marketing IA, RAG de documentos locales y Asistente de Código."
+            --notes "Instalador rápido optimizado (.exe) y versión Portable (.zip sin instalación) para Windows x64 de NovaAI Studio: IA Local con GPU NVIDIA CUDA/NVENC, Efectos CapCut, Modo Web opcional, Kit de Marca, Visión IA y RAG."
