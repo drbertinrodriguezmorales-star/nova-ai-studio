@@ -338,6 +338,17 @@ export const VideoMarketingStudio: React.FC = () => {
     const outputPath = await window.novaAPI.video.pickExportPath(defaultOut);
     if (!outputPath) return;
 
+    if (outputPath === videoSourcePath) {
+      showToast('Elige un nombre diferente al video original para no sobrescribirlo.', 'warning');
+      return;
+    }
+
+    // Release file handle in <video> preview on Windows before overwriting the same output file
+    if (renderedVideoPath && outputPath === renderedVideoPath) {
+      setPreviewMode('draft');
+      setRenderedOutputs(null, null, null);
+    }
+
     setIsRendering(true);
     setVideoRenderProgress({ stage: 'preparing', percent: 2 });
 
@@ -1127,9 +1138,23 @@ export const VideoMarketingStudio: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <p className="text-xs text-rose-300">
-                Error al renderizar: {videoRenderProgress?.error}
-              </p>
+              <div className="flex items-center justify-between gap-3">
+                <p className="min-w-0 flex-1 truncate text-xs text-rose-300" title={videoRenderProgress?.error}>
+                  Error al renderizar: {videoRenderProgress?.error}
+                </p>
+                {videoRenderProgress?.error && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(videoRenderProgress.error || '');
+                      showToast('Detalle del error copiado al portapapeles.', 'info');
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25"
+                  >
+                    <Copy className="h-3 w-3" /> Copiar error
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
